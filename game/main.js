@@ -1,10 +1,10 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js';
-import { createRuntime } from './parts.js';
-import { createInput } from './input.js';
-import { createSfx } from './sfx.js';
-import { save } from './save.js';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210b';
+import { createRuntime } from './parts.js?v=20261210b';
+import { createInput } from './input.js?v=20261210b';
+import { createSfx } from './sfx.js?v=20261210b';
+import { save } from './save.js?v=20261210b';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -48,7 +48,8 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   // イベントだけに頼らず毎フレーム「表示サイズ」と「描画バッファの比」を照合して合わなければ直す。
   let lastW = 0, lastH = 0, lastDpr = 0;
   const resize = () => {
-    const w = Math.max(1, canvas.clientWidth || window.innerWidth), h = Math.max(1, canvas.clientHeight || window.innerHeight);
+    const rc = canvas.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rc.width) || window.innerWidth), h = Math.max(1, Math.round(rc.height) || window.innerHeight);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     lastW = w; lastH = h; lastDpr = window.devicePixelRatio || 1;
     if (renderer.getPixelRatio() !== dpr * pixelScale) renderer.setPixelRatio(dpr * pixelScale);
@@ -57,7 +58,8 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   };
   let pixelScale = 1;
   const checkSize = () => {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const rc = canvas.getBoundingClientRect();
+    const w = Math.round(rc.width), h = Math.round(rc.height);
     if (w !== lastW || h !== lastH || (window.devicePixelRatio || 1) !== lastDpr) return resize();
     // 描画バッファやカメラの縦横比が表示とずれていたら（横に伸びて見える原因）直す
     if (w && h && (Math.abs(canvas.width / canvas.height - w / h) > 0.02 || Math.abs(camera.aspect - w / h) > 0.01)) resize();

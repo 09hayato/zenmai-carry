@@ -31,11 +31,13 @@ const err = document.getElementById('err');
 const boot = document.getElementById('boot');
 window.addEventListener('error', e => { err.textContent += e.message + '\n'; });
 try {
+  // キャッシュ対策：更新のたびに V を上げる（ホーム画面に追加したアプリは古いファイルを長く保持するため）
+  const V = '20261210b';
   const THREE = await import('three');
-  const models = await import('./design/models.js');
-  const { COURSES } = await import('./design/courses.js');
-  const { initUI } = await import('./ui/ui.js');
-  const { startGame } = await import('./game/main.js');
+  const models = await import('./design/models.js?v=' + V);
+  const { COURSES } = await import('./design/courses.js?v=' + V);
+  const { initUI } = await import('./ui/ui.js?v=' + V);
+  const { startGame } = await import('./game/main.js?v=' + V);
   const handlers = {};
   const ui = initUI(document.getElementById('ui-root'), handlers, {});
   const game = await startGame({ canvas: document.getElementById('game'), ui, models, courses: COURSES, THREE });
