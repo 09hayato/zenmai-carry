@@ -27,24 +27,27 @@ export function createCart(THREE) {
   mats(THREE);
   const object = new THREE.Group();
   const deck = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.25, 0.8), M.wood); deck.position.y = 0.05;
-  const mkWheel = (x) => {
-    const w = new THREE.Group(); w.position.set(x, -0.15, 0);
+  const mkWheel = (x, y, name) => {
+    const w = new THREE.Group(); w.name = name; w.position.set(x, y, 0);
     const c = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.12, 16), M.brass); c.rotation.x = Math.PI / 2; c.position.z = 0.45;
     const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 0.14), M.copper); spoke.position.z = 0.5;
     w.add(c, spoke); return w;
   };
-  const wheelL = mkWheel(-0.55), wheelR = mkWheel(0.55);
+  const wheelL = mkWheel(-0.55, -0.15, 'wheelL'), wheelR = mkWheel(0.55, -0.15, 'wheelR');
+  const wheelTL = mkWheel(-0.55, 1.6, 'wheelTL'), wheelTR = mkWheel(0.55, 1.6, 'wheelTR');
+  // バネ（見た目だけ。当たり判定なし）
+  const mkSpring = (x) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.5, 6), M.copper); m.position.set(x, 0.75, 0.45); return m; };
   const rider = new THREE.Group(); rider.position.y = 0.2;
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), M.robot); head.position.y = 0.6;
   const bodyM = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 0.4, 12), M.robot); bodyM.position.y = 0.2;
   const key = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.04, 6, 12), M.brass); key.position.set(0, 0.25, -0.3);
   rider.add(head, bodyM, key);
-  object.add(deck, wheelL, wheelR, rider);
-  const pieces = [deck, wheelL, wheelR, rider];
+  object.add(deck, wheelL, wheelR, wheelTL, wheelTR, mkSpring(-0.55), mkSpring(0.55), rider);
+  const pieces = [deck, wheelL, wheelR, wheelTL, wheelTR, rider];
   const home = pieces.map(p => ({ p: p.position.clone(), r: p.rotation.clone() }));
   let broken = false; const vel = [];
   return {
-    object, wheelL, wheelR, rider,
+    object, wheelL, wheelR, wheelTL, wheelTR, wheelTopL: wheelTL, wheelTopR: wheelTR, rider,
     update(dt, s) {
       if (broken) {
         pieces.forEach((p, i) => { const v = vel[i]; v.y -= 9.8 * dt; p.position.addScaledVector(v, dt); p.rotation.z += v.w * dt; });
@@ -52,7 +55,6 @@ export function createCart(THREE) {
       }
       rider.rotation.z = -s.tilt * 0.25;
       key.rotation.z += dt * (s.state === 'roll' ? 6 : 1);
-      head.position.y = 0.6 + (s.state === 'cheer' ? Math.abs(Math.sin(performance.now() / 120)) * 0.2 : 0);
     },
     breakApart() {
       broken = true; vel.length = 0;
@@ -98,6 +100,11 @@ export function createPart(THREE, part) {
     case 'spikes': {
       const m = new THREE.Mesh(new THREE.TorusGeometry(p.r * 0.8, p.r * 0.25, 6, 10), M.danger); m.position.set(p.x, p.y, 0); g.add(m); break;
     }
+    case 'shuttle': { const m = new THREE.Mesh(new THREE.BoxGeometry(p.w || 2.4, 0.3, 0.8), M.green); m.position.set(p.x1, p.y1 - 0.15, 0); g.add(m); break; }
+    case 'buoy': { const m = new THREE.Mesh(new THREE.BoxGeometry(p.w || 3, 0.3, 0.8), M.copper); m.position.set(p.x, p.y - 0.15, 0); g.add(m); break; }
+    case 'ice': g.add(beam(THREE, p.x1, p.y1, p.x2, p.y2, new THREE.MeshStandardMaterial({ color: 0xbfe8f5, roughness: 0.1 }))); break;
+    case 'current': case 'gust': { const m = new THREE.Mesh(new THREE.BoxGeometry(p.w, p.h, 0.6), new THREE.MeshBasicMaterial({ color: p.type === 'gust' ? 0xffffff : 0x4ad0e0, transparent: true, opacity: 0.18 })); m.position.set(p.x, p.y + p.h / 2, 0); g.add(m); break; }
+    case 'turntable': { g.add(beam(THREE, p.x - p.len / 2, p.y, p.x + p.len / 2, p.y, M.brass)); break; }
     case 'checkpoint': {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.2, 8), M.brass); m.position.set(p.x, p.y + 0.6, -0.4);
       const l = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), M.lamp); l.position.set(p.x, p.y + 1.3, -0.4);

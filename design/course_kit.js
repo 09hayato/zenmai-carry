@@ -1,0 +1,55 @@
+// design/course_kit.js — コースを書くための小さな関数（出力はただのオブジェクト）。courses*.js が import する
+// 書式は courses.js 冒頭のコメントと spec.md 8章・11章を参照
+export const G = (x1, y1, x2, y2) => ({ type: 'girder', x1, y1, x2, y2 });
+export const W = (x, y1, y2) => ({ type: 'girder', x1: x, y1, x2: x, y2 });            // 縦の壁
+export const lift = (x1, y1, x2, y2, dx, dy, speed = 1.5) => ({ type: 'lift', x1, y1, x2, y2, dx, dy, speed, key: 'A' });
+export const spring = (x, y, w = 1.4, power = 8.5) => ({ type: 'launcher', x, y, w, power, key: 'B' });
+export const seesaw = (x, y, len, maxAngle = 0.28) => ({ type: 'seesaw', x, y, len, maxAngle });
+export const rotor = (x, y, r, arms, speed) => ({ type: 'rotor', x, y, r, arms, speed });
+export const belt = (x1, y1, x2, y2, speed) => ({ type: 'conveyor', x1, y1, x2, y2, speed });
+export const fan = (x, y, w, h, fx, fy) => ({ type: 'fan', x, y, w, h, fx, fy });
+export const crumble = (x1, y1, x2, y2) => ({ type: 'crumble', x1, y1, x2, y2 });
+export const gate = (x, y, h = 2.4) => ({ type: 'gate', x, y, h, key: 'A' });
+export const hammer = (x, y, len, amp, period) => ({ type: 'hammer', x, y, len, amp, period });
+export const spikes = (x, y, r) => ({ type: 'spikes', x, y, r });
+export const cp = (x, y) => ({ type: 'checkpoint', x, y });
+export const goal = (x, y) => ({ type: 'goal', x, y });
+export const sign = (x, y, text) => ({ type: 'sign', x, y, text });
+export const bolt = (x, y) => ({ type: 'bolt', x, y });
+export const gold = (x, y) => ({ type: 'goldgear', x, y });
+// 床 (x1,y1)-(x2,y2) の上 0.9 に n 個のボルトを並べる
+export const bolts = (x1, y1, x2, y2, n) => Array.from({ length: n }, (_, i) => {
+  const k = n === 1 ? 0.5 : i / (n - 1);
+  return bolt(+(x1 + (x2 - x1) * k).toFixed(2), +(y1 + (y2 - y1) * k + 0.9).toFixed(2));
+});
+
+
+// 円弧のレール（中心 (cx,cy)、半径 r、角度 a0→a1 度）。step 度きざみの線分。レールの向きは進行方向（厚みは進行方向の右手側）
+export const arc = (cx, cy, r, a0, a1, step = 5) => {
+  const n = Math.max(2, Math.round(Math.abs(a1 - a0) / Math.abs(step))), out = [];
+  for (let i = 0; i < n; i++) {
+    const t0 = (a0 + (a1 - a0) * i / n) * Math.PI / 180, t1 = (a0 + (a1 - a0) * (i + 1) / n) * Math.PI / 180;
+    out.push(G(+(cx + r * Math.cos(t0)).toFixed(3), +(cy + r * Math.sin(t0)).toFixed(3), +(cx + r * Math.cos(t1)).toFixed(3), +(cy + r * Math.sin(t1)).toFixed(3)));
+  }
+  return out;
+};
+
+// ---- 新ギミック（v3）。物理はゲーム本体が実装。書式は spec.md 11.2 ----
+// shuttle：レール (x1,y1)→(x2,y2) の上を足場（幅 w）が動く。A を押している間だけ。端で次の押下は逆向き
+export const shuttle = (x1, y1, x2, y2, w = 3.2, speed = 1.2) => ({ type: 'shuttle', x1, y1, x2, y2, w, speed, key: 'A' });
+// buoy：波に合わせて揺れる浮き台。乗ると sink だけ沈む
+export const buoy = (x, y, w = 3, sink = 0.8, bob = 0.25, period = 3.2) => ({ type: 'buoy', x, y, w, sink, bob, period });
+// current：横向きの流れ（fan と同じ矩形）
+export const current = (x, y, w, h, fx, fy = 0) => ({ type: 'current', x, y, w, h, fx, fy });
+// ice：凍った足場（girder と同じ向き・厚み、摩擦ほぼ0）
+export const ice = (x1, y1, x2, y2) => ({ type: 'ice', x1, y1, x2, y2 });
+// gust：周期的に ON/OFF する風。矩形の中で ON の間だけ加速度 (fx,fy)。ON の約1秒前から旗がはためく
+export const gust = (x, y, w, h, fx, fy = 0, period = 6, duty = 0.4, phase = 0) => ({ type: 'gust', x, y, w, h, fx, fy, period, duty, phase });
+// turntable：回転橋。中心 (x,y)、長さ len、B を押している間 speed 度/秒で回る
+export const turntable = (x, y, len, speed = 30) => ({ type: 'turntable', x, y, len, speed, key: 'B' });
+
+// 天井ぞいのボルト：天井の線 (x1,y1)-(x2,y2) にぶら下がる車の中心の高さ（線-1.9）に n 個
+export const cb = (x1, y1, x2, y2, n) => Array.from({ length: n }, (_, i) => {
+  const k = n === 1 ? 0.5 : i / (n - 1);
+  return bolt(+(x1 + (x2 - x1) * k).toFixed(2), +(y1 + (y2 - y1) * k - 1.9).toFixed(2));
+});

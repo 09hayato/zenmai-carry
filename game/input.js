@@ -30,6 +30,10 @@ export function createInput(ui, getSettings) {
 
   // 画面の向き（0, 90, 180, 270）
   const screenAngle = () => {
+    // UI が画面を CSS で90°回している間（画面の向き「横固定」）は、その向きの横持ちとして扱う
+    const rot = ui ? (ui.rotation ?? (ui.rotated ? 90 : 0)) : 0;
+    if (rot === 90) return 90;
+    if (rot === -90 || rot === 270) return 270;
     const a = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : (window.orientation || 0);
     return ((a % 360) + 360) % 360;
   };
@@ -103,6 +107,8 @@ export function createInput(ui, getSettings) {
     const s = getSettings() || {};
     let target = 0;
     const maxTiltDeg = inp.maxTiltDeg || 26;
+    const rotNow = ui ? (ui.rotation ?? (ui.rotated ? 90 : 0)) : 0;
+    if (rotNow !== inp.lastRot) { inp.lastRot = rotNow; inp.gyro.base = null; }
     const kl = keys.has('ArrowLeft') || keys.has('KeyA');
     const kr = keys.has('ArrowRight') || keys.has('KeyD');
     const control = s.control || 'auto';

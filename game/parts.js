@@ -1,5 +1,5 @@
 // 仕掛けの実行時データ（当たり判定・危険物・動き・partState）
-import { stepAngular } from './physics.js?v=20261210d';
+import { stepAngular } from './physics.js?v=20261210g';
 
 const TAU = Math.PI * 2;
 const seg = (ax, ay, bx, by, owner, extra = {}) => ({ kind: 'seg', ax, ay, bx, by, r: 0, owner, ...extra });
@@ -12,6 +12,23 @@ function slab(x1, y1, x2, y2, owner, extra = {}) {
   const col = seg(x1 + ox, y1 + oy, x2 + ox, y2 + oy, owner, { r: SLAB_T / 2, ...extra });
   col.ox = ox; col.oy = oy;
   return col;
+}
+
+// key を使う仕掛け：台車が近い（x±14m, y±8m）ときだけ A/B の押下を受け付ける（遠くの仕掛けが連動しないように）
+const KEY_NX = 14, KEY_NY = 8;
+function keyHeld(rt, part, ctx, def) {
+  const on = (part.key || def) === 'B' ? ctx.b : ctx.a;
+  if (!on || !ctx.cart) return false;
+  let b = rt.bb;
+  if (!b) {
+    const xs = [part.x, part.x1, part.x2].filter(v => v != null), ys = [part.y, part.y1, part.y2].filter(v => v != null);
+    const px = (part.len || part.w || 0) + (part.dx || 0), py = (part.h || 0) + (part.dy || 0);
+    b = { x0: Math.min(...xs) - Math.abs(px), x1: Math.max(...xs) + Math.abs(px), y0: Math.min(...ys) - 3, y1: Math.max(...ys) + Math.abs(py) + 3 };
+  }
+  const cx = ctx.cart.x, cy = ctx.cart.y;
+  const x0 = b.x0 ?? b.minX ?? b.l, x1 = b.x1 ?? b.maxX ?? b.r, y0 = b.y0 ?? b.minY ?? b.b, y1 = b.y1 ?? b.maxY ?? b.t;
+  if (x0 == null || x1 == null || y0 == null || y1 == null) return true;
+  return cx >= x0 - KEY_NX && cx <= x1 + KEY_NX && cy >= y0 - KEY_NY && cy <= y1 + KEY_NY;
 }
 const circ = (x, y, r, owner, extra = {}) => ({ kind: 'circle', x, y, r, owner, ...extra });
 
@@ -45,7 +62,7 @@ export function createRuntime(part) {
       rt.colliders.push(col);
       rt.velAt = () => vel;
       rt.update = (dt, ctx) => {
-        const held = part.key === 'B' ? ctx.b : ctx.a;
+        const held = keyHeld(rt, part, ctx, 'A');
         const prev = u;
         u += (held ? 1 : -1) * speed * dt / L;
         u = Math.max(0, Math.min(1, u));
@@ -68,7 +85,7 @@ export function createRuntime(part) {
       rt.velAt = () => vel;
       let prevB = false;
       rt.update = (dt, ctx) => {
-        const pressed = (part.key === 'A' ? ctx.a : ctx.b);
+        const pressed = keyHeld(rt, part, ctx, 'B');
         cd -= dt;
         if (pressed && !prevB && cd <= 0 && phase === 'idle') { phase = 'kick'; cd = 0.6; ctx.sfx.play('spring'); }
         prevB = pressed;
@@ -123,6 +140,114 @@ export function createRuntime(part) {
       rt.update = (dt) => { a += w * dt; place(); };
       break;
     }
+    // ---- v3 の新ギミック ----
+    case 'shuttle': {
+      // 横移動リフト：レール (x1,y1)→(x2,y2) の上を、足場の上面の中心が動く。押している間だけ動き、端で止まって次の押下は逆向き
+      const w = part.w || 2.4, speed = part.speed || 1.2;
+      const L = Math.hypot(part.x2 - part.x1, part.y2 - part.y1) || 1;
+      let u = 0, dir = 1, lock = false; const vel = { x: 0, y: 0 };
+      const col = slab(0, 0, 1, 0, rt, { grip: 0.25 });
+      rt.colliders.push(col); rt.velAt = () => vel;
+      const place = () => {
+        const px = part.x1 + (part.x2 - part.x1) * u, py = part.y1 + (part.y2 - part.y1) * u;
+        col.ax = px - w / 2; col.bx = px + w / 2; col.ay = col.by = py + col.oy;
+        st.offset.x = px - part.x1; st.offset.y = py - part.y1; st.u = u; st.dir = dir;
+      };
+      place();
+      rt.update = (dt, ctx) => {
+        const held = keyHeld(rt, part, ctx, 'A');
+        if (!held) lock = false;
+        let nu = u, moving = false;
+        if (held && !lock) {
+          nu = u + dir * speed * dt / L;
+          if (nu >= 1) { nu = 1; dir = -1; lock = true; } else if (nu <= 0) { nu = 0; dir = 1; lock = true; } else moving = true;
+        }
+        const du = (nu - u) / dt;
+        vel.x = (part.x2 - part.x1) * du; vel.y = (part.y2 - part.y1) * du;
+        if (moving && !rt.humming) { rt.humming = true; ctx.sfx.play('lift'); }
+        if (!moving) rt.humming = false;
+        u = nu; st.press = moving ? 1 : 0; place();
+      };
+      rt.reset = () => { u = 0; dir = 1; lock = false; vel.x = vel.y = 0; st.press = 0; place(); };
+      break;
+    }
+    case 'buoy': {
+      // 浮き台：波で上下に揺れ、乗るとゆっくり沈む（最大 sink）。(x,y)=上面の中心
+      const w = part.w || 3, bob = part.bob ?? 0.25, period = part.period || 3.2, maxSink = part.sink ?? 0.8;
+      const phase = part.phase ?? (part.x * 0.7);
+      let sink = 0, lastY = part.y; const vel = { x: 0, y: 0 };
+      const col = slab(part.x - w / 2, part.y, part.x + w / 2, part.y, rt);
+      rt.colliders.push(col); rt.velAt = () => vel;
+      rt.touch = (ctx) => { rt.touched = ctx.time; };
+      const place = (time) => {
+        const y = part.y + bob * Math.sin(TAU * time / period + phase) - sink;
+        col.ay = col.by = y + col.oy;
+        st.offset.y = y - part.y; st.press = maxSink > 0 ? sink / maxSink : 0; st.t = time;
+        return y;
+      };
+      rt.update = (dt, ctx) => {
+        const riding = rt.touched != null && ctx.time - rt.touched < 0.1;
+        sink = Math.max(0, Math.min(maxSink, sink + (riding ? 0.4 : -0.7) * dt));
+        const y = place(ctx.time);
+        vel.y = (y - lastY) / dt; lastY = y;
+      };
+      rt.reset = () => { sink = 0; rt.touched = null; vel.y = 0; lastY = place(0); };
+      lastY = place(0);
+      break;
+    }
+    case 'ice': {
+      // 凍った足場：転がり抵抗も摩擦もなし。止まるには逆に傾ける
+      rt.colliders.push(slab(part.x1, part.y1, part.x2, part.y2, rt, { grip: 0.0, damp: 0, rollRes: 0 }));
+      break;
+    }
+    case 'current': {
+      // 海流：fan と同じ矩形（(x,y)=底辺中央、y〜y+h）に加速度 (fx,fy)
+      const x0 = part.x - part.w / 2, x1 = part.x + part.w / 2, y0 = part.y, y1 = part.y + part.h;
+      rt.force = (x, y) => (x >= x0 && x <= x1 && y >= y0 && y <= y1) ? { x: part.fx ?? 6, y: part.fy || 0 } : null;
+      rt.update = (dt) => { st.t += dt; };
+      break;
+    }
+    case 'gust': {
+      // 突風：周期 period のうち duty の間だけ ON。ON の1.5秒前から warn が0→1に上がる
+      const x0 = part.x - part.w / 2, x1 = part.x + part.w / 2, y0 = part.y, y1 = part.y + part.h;
+      const period = part.period || 6, duty = part.duty ?? 0.5, ph = part.phase || 0, WARN = 1.5;
+      st.on = false; st.warn = 0;
+      rt.force = (x, y) => (st.on && x >= x0 && x <= x1 && y >= y0 && y <= y1) ? { x: part.fx ?? 6, y: part.fy || 0 } : null;
+      const calc = (time) => {
+        const tc = (((time + ph * period) % period) + period) % period;
+        st.on = tc < duty * period;
+        st.warn = st.on ? 0 : Math.max(0, Math.min(1, (tc - (period - WARN)) / WARN));
+        st.open = st.on ? 1 : 0; st.t = time;
+      };
+      calc(0);
+      rt.update = (dt, ctx) => calc(ctx.time);
+      break;
+    }
+    case 'turntable': {
+      // 回転橋：(x,y)=支点（板の上面の中心）、長さ len。押している間 speed°/秒（既定30、反時計回り）で回る
+      const len = part.len || 4, wr = (part.speed ?? 30) * Math.PI / 180;
+      let a = 0, wNow = 0;
+      const col = slab(0, 0, 1, 0, rt, { grip: 0.06 });
+      rt.colliders.push(col);
+      rt.velAt = (x, y) => ({ x: -wNow * (y - part.y), y: wNow * (x - part.x) });
+      const place = () => {
+        const c = Math.cos(a) * len / 2, sn = Math.sin(a) * len / 2;
+        const x1 = part.x - c, y1 = part.y - sn, x2 = part.x + c, y2 = part.y + sn;
+        const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
+        col.ox = dy / L * SLAB_T / 2; col.oy = -dx / L * SLAB_T / 2;
+        col.ax = x1 + col.ox; col.ay = y1 + col.oy; col.bx = x2 + col.ox; col.by = y2 + col.oy;
+        st.angle = a;
+      };
+      place();
+      rt.update = (dt, ctx) => {
+        const held = keyHeld(rt, part, ctx, 'B');
+        wNow = held ? wr : 0; a += wNow * dt; st.press = held ? 1 : 0; place();
+        if (held && !rt.humming) { rt.humming = true; ctx.sfx.play('gate'); }
+        if (!held) rt.humming = false;
+      };
+      rt.reset = () => { a = 0; wNow = 0; place(); };
+      break;
+    }
     case 'fan': {
       const x0 = part.x - part.w / 2, x1 = part.x + part.w / 2, y0 = part.y, y1 = part.y + part.h;
       rt.force = (x, y) => (x >= x0 && x <= x1 && y >= y0 && y <= y1) ? { x: part.fx || 0, y: part.fy || 0 } : null;
@@ -154,7 +279,7 @@ export function createRuntime(part) {
       rt.velAt = () => vel;
       let wasOpen = false;
       rt.update = (dt, ctx) => {
-        const held = part.key === 'B' ? ctx.b : ctx.a;
+        const held = keyHeld(rt, part, ctx, 'A');
         const prev = off;
         off = Math.max(0, Math.min(travel, off + (held ? SPEED : -SPEED) * dt));
         vel.y = (off - prev) / dt;

@@ -37,18 +37,20 @@ if (location.hash || params.has('clean')) document.body.classList.add('clean');
 if (params.has('still')) document.head.insertAdjacentHTML('beforeend', '<style>*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition:none!important}</style>');
 
 // ダミーのゲーム：spec 8章の handlers と同じ形。startGame の戻り値を Object.assign する想定を真似る
+if (params.has('land')) { try { localStorage.setItem('zenmai.v1.settings', JSON.stringify({ orientation: 'landscape' })); } catch {} }
 const handlers = {};
 const ui = initUI(document.getElementById('stage'), handlers, { version: 'UI preview', solo: true });
 window.ui = ui;
 if (location.search.includes('resume=1')) ui.setResume({ courseName: '蒸気パイプ回廊', time: 83.5, bolts: 12 });
 
-const COURSES = [
-  { id: 'c1', name: 'はじめの歯車室', par: { gold: 90, silver: 120 } },
-  { id: 'c2', name: '蒸気パイプ回廊', par: { gold: 150, silver: 190 } },
-  { id: 'c3', name: '大時計の心臓部', par: { gold: 210, silver: 260 } },
-];
-let save = { c1: { time: 84.37, score: 1680, medal: 'gold' }, c2: { time: 201.5, score: 940, medal: 'bronze' } };
-const refresh = () => ui.setCourses(COURSES.map((c, i) => ({ id: c.id, name: c.name, unlocked: i === 0 || !!save[COURSES[i - 1].id], best: save[c.id] || null })));
+const NAMES = ['はじめの歯車室','蒸気パイプ回廊','大時計の心臓部','ぐらぐら吊り橋','森のトロッコ','きのこの丘','小川のシーソー','風の通り道','木漏れ日の坂','森の腕試し',
+  'さざ波の入り江','ヨットの港','潮風のリフト','灯台への道','貝がらの浜','カモメの岬','深い青の洞','波のジェットコースター','夕凪の桟橋','海の腕試し',
+  '雪の入り口','白いつり橋','氷の滑り台','風ふぶき','山小屋の前','星空の尾根','雪崩の道','凍る歯車','頂上への階段','山の腕試し'];
+const COURSES = NAMES.map((name, i) => ({ id: 'c' + (i + 1), name, world: Math.floor(i / 10) + 1, par: { gold: 90, silver: 120 } }));
+const unlockedN = +(params.get('unlocked') || 13);
+let save = {};
+for (let i = 0; i < unlockedN - 1; i++) save[COURSES[i].id] = { time: 80 + i * 3.1, score: 900 + i * 40, medal: ['gold', 'silver', 'bronze'][i % 3] };
+const refresh = () => ui.setCourses(COURSES.map((c, i) => ({ id: c.id, name: c.name, world: c.world, unlocked: i === 0 || !!save[COURSES[i - 1].id], best: save[c.id] || null })));
 refresh();
 
 let g = null; // { course, t, bolts, total, breaks, gg, running }

@@ -16,8 +16,14 @@
 
 import { feltOverlay, feltScene } from './felt.js';
 
+const WORLDS = {
+  1: { name: '森', theme: 'forest', col: '#6f9a5a' },
+  2: { name: '海', theme: 'sea', col: '#3a8ea4' },
+  3: { name: '高山', theme: 'mountain', col: '#5568a0' },
+};
+
 const SAVE_KEY = 'zenmai.v1.settings';
-const DEFAULT_SETTINGS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto', autoFullscreen: true };
+const DEFAULT_SETTINGS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto', autoFullscreen: true, orientation: 'auto' };
 const DEFAULT_DESC = {
   c1: '傾きとリフト、バネをおぼえる最初の部屋。',
   c2: 'ベルト、シーソー、送風口、崩れる足場。',
@@ -87,6 +93,11 @@ export function initUI(root, handlers = {}, opts = {}) {
     const act = b.dataset.act;
     switch (act) {
       case 'play': go('select'); break;
+      case 'world': {
+        const w = +b.dataset.w;
+        if (!worldUnlocked(w)) { toast('前のワールドのコースをクリアすると遊べます'); break; }
+        curWorld = w; renderWorlds(); break;
+      }
       case 'continue': if (resume) { if (resume.courseId != null) lastCourse = resume.courseId; go('hud', 'onContinue'); } break;
       case 'help': go('help'); break;
       case 'settings': go('settings'); break;
@@ -143,18 +154,46 @@ export function initUI(root, handlers = {}, opts = {}) {
     // 次が無い（最終コース）なら「コース選択」を主ボタンに
     const q = $('[data-s=result] [data-act=quit]'); if (q) q.classList.toggle('sub', !!nx);
   }
+  let curWorld = null;
+  const worldOf = c => c.world ?? 1;
+  const isSpecial = (c, i) => c.special === true || /^c(10|20|30|40|50)$/.test(c.id) || (c.special == null && (i + 1) % 10 === 0 && courses.length >= 10);
+  const worldNums = () => [...new Set(courses.map(worldOf))].sort((a, b) => a - b);
+  const worldUnlocked = w => courses.some(c => worldOf(c) === w && c.unlocked);
+  const sceneCache = {};
+  function applyWorldScene() {
+    if (!opts.solo) return;
+    const th = (opts.worlds?.[curWorld] || WORLDS[curWorld] || WORLDS[1]).theme;
+    try { sceneCache[th] ||= `url(${feltScene({ w: 1280, h: 720, theme: th }).toDataURL('image/jpeg', 0.82)})`; $('[data-s=select]').style.setProperty('--zc-scene-sel', sceneCache[th]); } catch {}
+  }
   function setCourses(list) {
     courses = (list || []).map(c => ({ ...c }));
     queueMicrotask(refreshNext);
-    $('.zc-cards').innerHTML = courses.map((c, i) => {
-      const b = c.best || {};
+    const ws = worldNums();
+    if (!ws.length) { $('.zc-tabs').innerHTML = ''; $('.zc-cards').innerHTML = ''; return; }
+    if (curWorld == null || !ws.includes(curWorld) || !worldUnlocked(curWorld)) {
+      // 既定：最後に遊んだコース、なければ解放済みで一番先のワールド
+      const last = courses.find(c => c.id === lastCourse);
+      curWorld = last ? worldOf(last) : [...ws].reverse().find(worldUnlocked) ?? ws[0];
+    }
+    renderWorlds();
+  }
+  function renderWorlds() {
+    const ws = worldNums(), W = w => opts.worlds?.[w] || WORLDS[w] || { name: `ワールド${w}`, theme: 'forest', col: '#6f9a5a' };
+    $('.zc-tabs').innerHTML = ws.map(w => {
+      const un = worldUnlocked(w), got = courses.filter(c => worldOf(c) === w);
+      const done = got.filter(c => c.best && c.best.time != null).length;
+      return `<button class="zc-tab ${w === curWorld ? 'on' : ''} ${un ? '' : 'locked'}" data-act="world" data-w="${w}" style="--wc:${W(w).col}">${un ? '' : `<span class="lk">${ICON.lock}</span>`}<span class="wn">${w}</span><span class="wt">${esc(W(w).name)}</span><span class="wp">${un ? `${done}/${got.length}` : ''}</span></button>`;
+    }).join('');
+    el.dataset.world = curWorld; $('[data-s=select]').dataset.world = curWorld;
+    applyWorldScene();
+    $('.zc-cards').innerHTML = courses.map((c, i) => ({ c, i })).filter(({ c }) => worldOf(c) === curWorld).map(({ c, i }) => {
+      const b = c.best || {}, sp = isSpecial(c, i);
       const best = b.time != null
-        ? `<div class="m">${medalSVG(b.medal)}</div><div>ベスト <b>${fmtTime(b.time)}</b><br>最高 <b>${(b.score ?? 0).toLocaleString()}</b> 点</div>`
-        : `<div class="m none">${medalSVG(null)}</div><div class="none">まだ記録がありません</div>`;
-      return `<button class="zc-card ${c.unlocked ? '' : 'locked'}" data-act="course" data-id="${esc(c.id)}">
-        <div class="art">${courseArt(i)}<div class="num">${i + 1}</div></div>
-        <div class="body"><div class="name">${esc(c.name)}</div><div class="desc">${esc(c.desc ?? DEFAULT_DESC[c.id] ?? '')}</div>
-        <div class="best">${best}</div></div>
+        ? `<div class="m">${medalSVG(b.medal)}</div><div><b>${fmtTime(b.time)}</b></div>`
+        : `<div class="m none">${medalSVG(null)}</div><div class="none">--</div>`;
+      return `<button class="zc-card ${c.unlocked ? '' : 'locked'} ${sp ? 'special' : ''}" data-act="course" data-id="${esc(c.id)}" aria-label="${esc(c.name)}">
+        <div class="art">${miniArt(curWorld, i, sp)}<div class="num">${i + 1}</div>${sp ? `<div class="rib">${ICON.star}腕試し</div>` : ''}</div>
+        <div class="body"><div class="name">${esc(c.name)}</div><div class="best">${best}</div></div>
         <div class="lock">${ICON.lock}<span>前のコースをクリアで解放</span></div></button>`;
     }).join('');
   }
@@ -278,6 +317,7 @@ export function initUI(root, handlers = {}, opts = {}) {
       <div class="sec">音と映像</div>
       <label>音量</label>${range('sound', 0, 1, 0.05, v => Math.round(v * 100) + '%')}
       <label>影<small>オンにするときれい。重いときはオフ</small></label>${tog('shadows')}
+      <label>画面の向き<small>横固定：縦持ちでも画面を横向きにします（端末のロックが効かない時は、画面を回転して表示）</small></label>${seg('orientation', [['auto', '自動'], ['landscape', '横固定']])}
       <label>自動で全画面<small>ゲーム中に最初に画面をさわると全画面にします</small></label>${tog('autoFullscreen')}
       <label>全画面にする</label><button class="zc-btn small sub" data-act="fs">${ICON.fs}全画面の切り替え</button>
       <div class="sec" style="font-weight:700;letter-spacing:0;color:var(--zc-brown2);border:0;line-height:1.6">iPhone の Safari では全画面にできません。共有ボタン →「ホーム画面に追加」から開くと、上のバーのない全画面で遊べます。</div>
@@ -305,7 +345,7 @@ export function initUI(root, handlers = {}, opts = {}) {
     const t = e.target.closest('[data-tog]');
     if (t) { const k = t.dataset.tog; settings[k] = !settings[k]; t.classList.toggle('on', settings[k]); t.setAttribute('aria-pressed', settings[k]); changed(); return; }
     const sb = e.target.closest('[data-seg] button');
-    if (sb) { const k = sb.parentElement.dataset.seg; settings[k] = sb.dataset.v; sb.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === sb)); changed(); updatePad(); }
+    if (sb) { const k = sb.parentElement.dataset.seg; settings[k] = sb.dataset.v; sb.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === sb)); changed(); updatePad(); if (k === 'orientation') applyOrientation(true); }
   });
   function changed() { sanitize(settings); saveSettings(); call('onSettings', { ...settings }); }
 
@@ -383,6 +423,45 @@ export function initUI(root, handlers = {}, opts = {}) {
     fsTried = true; toggleFullscreen(true);
   }, true);
 
+  // ---------- 画面の向き（横固定） ----------
+  // 横固定：まず screen.orientation.lock('landscape')（全画面中の Android などで有効）を試し、
+  // それでも縦の画面なら、回転対象（opts.rotateTarget か root）を90°回して横レイアウトにする。
+  const rotTarget = opts.rotateTarget || root;
+  let rotated = false, rotSaved = null;
+  function setRotated(on) {
+    if (on === rotated) return;
+    rotated = on; el.classList.toggle('zc-rot', on);
+    document.documentElement.classList.toggle('zc-rotated', on);
+    if (on) {
+      rotSaved = rotTarget.style.cssText;
+      rotTarget.style.cssText += `;position:fixed;left:${innerWidth}px;top:0;width:${innerHeight}px;height:${innerWidth}px;transform-origin:0 0;transform:rotate(90deg);overflow:hidden;`;
+    } else if (rotSaved != null) { rotTarget.style.cssText = rotSaved; rotSaved = null; }
+    call('onRotate', rotated);
+  }
+  async function applyOrientation(userAction = false) {
+    const want = settings.orientation === 'landscape';
+    if (!want) { try { screen.orientation?.unlock?.(); } catch {} setRotated(false); return; }
+    const portrait = (() => { const t = rotated ? [innerHeight, innerWidth] : [innerWidth, innerHeight]; return t[1] > t[0]; })();
+    if (!portrait) { setRotated(false); return; }
+    try { await screen.orientation.lock('landscape'); setRotated(false); return; } catch {}
+    if (touchMode || touchForced) setRotated(true);
+  }
+  // 回転中は innerWidth/Height が縦のままなので、回転対象のサイズを実寸に合わせ直す
+  const refit = () => {
+    if (rotated) { if (innerWidth > innerHeight) setRotated(false); else { rotTarget.style.left = innerWidth + 'px'; rotTarget.style.width = innerHeight + 'px'; rotTarget.style.height = innerWidth + 'px'; } }
+    else if (settings.orientation === 'landscape') applyOrientation();
+  };
+  addEventListener('resize', refit); addEventListener('orientationchange', () => setTimeout(refit, 200));
+  // ポインタ座標を（回転があれば戻して）UI のローカル座標にする
+  const rotPt = e => {
+    if (rotated) return { x: e.clientY, y: innerWidth - e.clientX };
+    const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  function setButtonLabels(l = {}) {
+    if (l.a != null) $('.zc-tbtn.a span').textContent = l.a;
+    if (l.b != null) $('.zc-tbtn.b span').textContent = l.b;
+  }
+
   // ---------- タッチ操作（A/B・スワイプ傾き） ----------
   const pad = $('.zc-pad'), ring = $('.zc-pad .ring'), knob = ring.querySelector('i');
   const padEnabled = () => (touchForced ?? touchMode) && current === 'hud' &&
@@ -397,21 +476,21 @@ export function initUI(root, handlers = {}, opts = {}) {
     pad.classList.add('showhint'); clearTimeout(hintTimer); hintTimer = setTimeout(() => pad.classList.remove('showhint'), 3500);
   }
   let tp = null; // { id, x0, y0, side, mode:'wait'|'hold'|'drag', timer }
-  const unit = () => Math.max(60, Math.min(innerWidth, innerHeight) * 0.2);
+  const unit = () => Math.max(60, Math.min(el.clientWidth, el.clientHeight) * 0.2);
   pad.addEventListener('pointerdown', e => {
     if (tp) return;
     e.preventDefault();
     try { pad.setPointerCapture(e.pointerId); } catch {}
-    const r = pad.getBoundingClientRect();
-    tp = { id: e.pointerId, x0: e.clientX, y0: e.clientY, side: (e.clientX - r.left) < r.width / 2 ? -1 : 1, mode: 'wait' };
+    const p = rotPt(e);
+    tp = { id: e.pointerId, x0: p.x, y0: p.y, side: p.x < el.clientWidth / 2 ? -1 : 1, mode: 'wait' };
     tp.timer = setTimeout(() => { if (tp && tp.mode === 'wait') { tp.mode = 'hold'; input.tilt = tp.side; } }, 140);
-    ring.style.left = (e.clientX - r.left) + 'px'; ring.style.top = (e.clientY - r.top) + 'px'; ring.classList.add('on');
+    ring.style.left = (p.x - pad.offsetLeft) + 'px'; ring.style.top = (p.y - pad.offsetTop) + 'px'; ring.classList.add('on');
     knob.style.transform = '';
     pad.classList.remove('showhint');
   });
   pad.addEventListener('pointermove', e => {
     if (!tp || e.pointerId !== tp.id) return;
-    const dx = e.clientX - tp.x0;
+    const dx = rotPt(e).x - tp.x0;
     if (tp.mode !== 'drag' && Math.abs(dx) > 10) { tp.mode = 'drag'; clearTimeout(tp.timer); }
     if (tp.mode === 'drag') {
       input.tilt = Math.max(-1, Math.min(1, dx / unit()));
@@ -448,12 +527,14 @@ export function initUI(root, handlers = {}, opts = {}) {
   // ---------- 公開 ----------
   setCourses([]);
   refreshGyroUI();
+  if (settings.orientation === 'landscape') setTimeout(() => applyOrientation(), 0);
   showScreen('title');
   return {
     el, input,
     showScreen,
     get screen() { return current; },
-    setCourses, setHUD, showResult, toast, flash, countdown, setResume,
+    setCourses, setHUD, showResult, toast, flash, countdown, setResume, setButtonLabels,
+    get rotated() { return rotated; },
     setTouchVisible(v) { touchForced = v == null ? null : !!v; applyTouchClass(); refreshGyroUI(); updatePad(); },
     getSettings: () => ({ ...settings }),
     setGyroStatus,
@@ -467,6 +548,7 @@ export function initUI(root, handlers = {}, opts = {}) {
 function sanitize(s) {
   s.sound = clamp(+s.sound, 0, 1, DEFAULT_SETTINGS.sound);
   s.gyroSensitivity = clamp(+s.gyroSensitivity, 0.5, 2, 1);
+  if (!['auto', 'landscape'].includes(s.orientation)) s.orientation = 'auto';
   s.shadows = !!s.shadows; s.gyroInvert = !!s.gyroInvert; s.autoFullscreen = s.autoFullscreen !== false;
   if (!['auto', 'gyro', 'swipe'].includes(s.control)) s.control = 'auto';
   for (const k of Object.keys(s)) if (!(k in DEFAULT_SETTINGS)) delete s[k];
@@ -554,7 +636,20 @@ function courseArt(i) {
   return `<svg viewBox="0 0 270 110" preserveAspectRatio="xMidYMid slice"><defs>${grid}</defs><rect width="270" height="110" fill="${bg}"/><rect width="270" height="110" fill="url(#cg${i})"/><circle cx="40" cy="22" r="22" fill="#ffc56b" opacity=".18"/>${scenes[i % 3]}</svg>`;
 }
 
+function miniArt(world, i, special) {
+  const bg = { 1: ['#7fae6a', '#5b8a52'], 2: ['#7fcad6', '#3a8ea4'], 3: ['#9fb0dc', '#5568a0'] }[world] || ['#7fae6a', '#5b8a52'];
+  const gid = 'ma' + world + '_' + i;
+  const r = ((i * 7919) % 100) / 100; // コースごとに足場の形を少し変える
+  const y1 = 38 + r * 14, y2 = 48 - r * 12;
+  return `<svg viewBox="0 0 150 60" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="1" stop-color="${bg[1]}"/></linearGradient></defs>
+    <rect width="150" height="60" fill="url(#${gid})"/><circle cx="${118 - r * 20}" cy="14" r="8" fill="#f2c443" opacity=".9"/>
+    <path d="M0 ${y1 + 6} Q 40 ${y1 - 4} 80 ${y2 + 6} T 150 ${y2}" fill="none" stroke="#d8b45c" stroke-width="5" stroke-linecap="round"/>
+    <path d="M0 ${y1 + 6} Q 40 ${y1 - 4} 80 ${y2 + 6} T 150 ${y2}" fill="none" stroke="#6b4428" stroke-width="1.4" stroke-dasharray="4 3"/>
+    <g transform="translate(${30 + r * 40} ${y1 - 3})"><rect x="-8" y="-5" width="16" height="4.5" rx="1.5" fill="#8a5a36" stroke="#3f2616" stroke-width="1"/><circle cx="-5" cy="0" r="3" fill="#d8b45c" stroke="#3f2616" stroke-width="1"/><circle cx="5" cy="0" r="3" fill="#d8b45c" stroke="#3f2616" stroke-width="1"/><circle cx="0" cy="-9" r="4" fill="#efe0bf" stroke="#3f2616" stroke-width="1"/></g>
+    ${special ? '<path d="M118 36 l3 -9 l5 6 l5 -6 l3 9z" fill="#f2c443" stroke="#3f2616" stroke-width="1.2"/>' : ''}</svg>`;
+}
 const ICON = {
+  star: `<svg viewBox="0 0 24 24" width="14" height="14"><path d="M12 2l3 6.5 7 .8-5.2 4.8 1.5 7L12 17.6 5.7 21l1.5-7L2 9.3l7-.8z" fill="#f2c443" stroke="#3f2616" stroke-width="2" stroke-linejoin="round"/></svg>`,
   bolt: `<svg viewBox="0 0 32 32"><path d="M16 3 27.3 9.5V22.5L16 29 4.7 22.5V9.5Z" fill="#f2c443" stroke="#3f2616" stroke-width="2.4" stroke-linejoin="round"/><circle cx="16" cy="16" r="5.2" fill="#8e6a24" stroke="#3f2616" stroke-width="2"/><path d="M8 11 16 6.5" stroke="#fff5c8" stroke-width="2" stroke-linecap="round" opacity=".8"/></svg>`,
   clock: `<svg viewBox="0 0 32 32"><rect x="13" y="1.5" width="6" height="4" rx="1" fill="#c9a04a" stroke="#3f2616" stroke-width="2"/><circle cx="16" cy="18" r="11.5" fill="#f7eed9" stroke="#3f2616" stroke-width="2.6"/><circle cx="16" cy="18" r="8.5" fill="none" stroke="#c9a04a" stroke-width="1.6"/><path d="M16 18V11.5M16 18l4.5 2.5" stroke="#3f2616" stroke-width="2.4" stroke-linecap="round"/></svg>`,
   crack: `<svg viewBox="0 0 32 32"><path d="${gearPath(16, 16, 14, 11, 10, 4)}" fill="#b0643a" stroke="#3f2616" stroke-width="2" fill-rule="evenodd"/><path d="M17 2 13.5 11 19 14.5 14 22 16.5 30" fill="none" stroke="#f7eed9" stroke-width="2.8" stroke-linejoin="round"/></svg>`,
@@ -599,6 +694,7 @@ function TEMPLATE(title, version) {
     <div class="zc-gears"><svg class="g3" viewBox="0 0 100 100"><path d="${gearPath(50, 50, 48, 43, 26, 8)}"/></svg><svg class="g4" viewBox="0 0 100 100"><path d="${gearPath(50, 50, 48, 39, 10, 14)}"/></svg></div>
     <button class="zc-btn small sub zc-back" data-act="toTitle">← タイトル</button>
     <h2 class="zc-head">コースをえらぶ</h2>
+    <div class="zc-tabs"></div>
     <div class="zc-cards"></div>
   </div>
 

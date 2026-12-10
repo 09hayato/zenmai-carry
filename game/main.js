@@ -1,17 +1,19 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210d';
-import { createRuntime } from './parts.js?v=20261210d';
-import { createInput } from './input.js?v=20261210d';
-import { createSfx } from './sfx.js?v=20261210d';
-import { save } from './save.js?v=20261210d';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210g';
+import { createRuntime } from './parts.js?v=20261210g';
+import { createInput } from './input.js?v=20261210g';
+import { createSfx } from './sfx.js?v=20261210g';
+import { save } from './save.js?v=20261210g';
 
 const STEP = 1 / 120;
 const G = 9.8;
 const DEFAULT_MAX_TILT = 26;            // 度。画面（世界・カメラ）が傾いて見える最大角。course.maxTilt で変えられる
 const PHYS_GAIN = 1.3;                  // 実際の重力の傾きは見た目の角度のこの倍（最大約34°＝5.4m/s²）。見た目より車がよく動くように
 const BREAK_TIME = 1.2;
-const ROTATING = new Set(['seesaw', 'rotor', 'hammer', 'spikes']);
+const ROTATING = new Set(['seesaw', 'rotor', 'hammer', 'spikes', 'turntable']);
+const CHUNK_W = 40;        // girder をまとめる幅(m)
+const ACT_X = 60, ACT_Y = 50; // この距離より遠い仕掛けは更新・描画しない
 
 export async function startGame({ canvas, ui, models, courses, THREE }) {
   const COURSES = Array.isArray(courses) ? courses : (courses.COURSES || courses.default || []);
@@ -48,8 +50,8 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   // イベントだけに頼らず毎フレーム「表示サイズ」と「描画バッファの比」を照合して合わなければ直す。
   let lastW = 0, lastH = 0, lastDpr = 0;
   const resize = () => {
-    const rc = canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round(rc.width) || window.innerWidth), h = Math.max(1, Math.round(rc.height) || window.innerHeight);
+    // 表示サイズは CSS の回転（画面の向き固定）に影響されない layout 寸法（clientWidth/Height）を使う
+    const w = Math.max(1, canvas.clientWidth || window.innerWidth), h = Math.max(1, canvas.clientHeight || window.innerHeight);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     lastW = w; lastH = h; lastDpr = window.devicePixelRatio || 1;
     if (renderer.getPixelRatio() !== dpr * pixelScale) renderer.setPixelRatio(dpr * pixelScale);
@@ -58,8 +60,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   };
   let pixelScale = 1;
   const checkSize = () => {
-    const rc = canvas.getBoundingClientRect();
-    const w = Math.round(rc.width), h = Math.round(rc.height);
+    const w = canvas.clientWidth, h = canvas.clientHeight;
     if (w !== lastW || h !== lastH || (window.devicePixelRatio || 1) !== lastDpr) return resize();
     // 描画バッファやカメラの縦横比が表示とずれていたら（横に伸びて見える原因）直す
     if (w && h && (Math.abs(canvas.width / canvas.height - w / h) > 0.02 || Math.abs(camera.aspect - w / h) > 0.01)) resize();
@@ -74,7 +75,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   resize();
 
   // ---- 設定 ----
-  const DEFAULTS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto' };
+  const DEFAULTS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto', orientation: 'auto' };
   let settings = { ...DEFAULTS, ...(save.settings() || {}), ...safe(() => ui.getSettings && ui.getSettings()) };
   const sfx = createSfx();
   const applySettings = () => {
@@ -133,14 +134,28 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     const group = new THREE.Group();
     G_.runtimes = []; G_.colliders = []; G_.hazards = []; G_.parts = [];
     // まとめ描画（1ドローコール）があれば girder と bolt はそちらで描く
-    const girderBatch = models.createGirderBatch ? safe(() => models.createGirderBatch(THREE, course.parts)) : {};
-    if (girderBatch.object) group.add(girderBatch.object);
+    // girder は x の範囲ごとに分けて1メッシュずつ作る（長いコースで画面外の分を描画しないため）
+    let girderBatch = {};
+    if (models.createGirderBatch) {
+      const chunks = new Map();
+      for (const part of course.parts) {
+        if (part.type !== 'girder') continue;
+        const k = Math.floor((part.x1 + part.x2) / 2 / CHUNK_W);
+        if (!chunks.has(k)) chunks.set(k, []);
+        chunks.get(k).push(part);
+      }
+      for (const list of chunks.values()) {
+        const b = safe(() => models.createGirderBatch(THREE, list));
+        if (b && b.object) { group.add(b.object); girderBatch = b; }
+      }
+    }
     const boltBatch = models.createBoltBatch ? safe(() => models.createBoltBatch(THREE, course.parts)) : {};
     if (boltBatch.object) group.add(boltBatch.object);
     G_.boltBatch = boltBatch.object ? boltBatch : null;
     let boltIdx = 0;
     for (const part of course.parts) {
       const rt = createRuntime(part);
+      rt.bb = partBounds(part); rt.active = true;
       G_.runtimes.push(rt);
       G_.colliders.push(...rt.colliders);
       G_.hazards.push(...rt.hazards);
@@ -160,7 +175,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
         wrap.add(inner);
         group.add(wrap);
       }
-      G_.parts.push({ rt, vis, wrap, hideT: -1 });
+      G_.parts.push({ rt, vis, wrap, hideT: -1, gone: false });
     }
     G_.boltsTotal = course.parts.filter(p => p.type === 'bolt').length;
     G_.courseGroup = group;
@@ -211,8 +226,8 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     for (const i of p.collected || []) {
       const rt = G_.runtimes[i], pt = G_.parts[i];
       rt.state.collected = true;
-      if (rt.type === 'bolt') { G_.bolts++; if (rt.batchIndex != null) G_.boltBatch.collect(rt.batchIndex); else if (pt.wrap) pt.wrap.visible = false; }
-      else { G_.goldgear = true; if (pt.wrap) pt.wrap.visible = false; }
+      if (rt.type === 'bolt') { G_.bolts++; if (rt.batchIndex != null) G_.boltBatch.collect(rt.batchIndex); else { pt.gone = true; } }
+      else { G_.goldgear = true; pt.gone = true; }
     }
     G_.goldgear = G_.goldgear || !!p.goldgear;
     G_.breaks = p.breaks || 0; G_.time = p.elapsed || 0; G_.cpIndex = p.cp ?? -1;
@@ -230,6 +245,13 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     placeCart(G_.respawn.x, G_.respawn.y);
     safe(() => cartVis.reset());
     { const og = cartOrigin(body); G_.camX = og.x; G_.camY = og.y + 1; } G_.camLook = 0;
+    // ボタン名をコースの仕掛けに合わせる
+    if (ui.setButtonLabels) {
+      const has = (t) => course.parts.some(p => p.type === t);
+      const A = [has('lift') && 'リフト', has('gate') && '門', has('shuttle') && '左右へ'].filter(Boolean);
+      const B = [has('launcher') && 'バネ', has('turntable') && '回転'].filter(Boolean);
+      ui.setButtonLabels({ a: A.length ? A.join('・') : 'リフト・門', b: B.length ? B.join('・') : 'バネ' });
+    }
     G_.maxTiltDeg = course.maxTilt ?? DEFAULT_MAX_TILT;
     G_.maxTilt = G_.maxTiltDeg * Math.PI / 180;
     input.maxTiltDeg = G_.maxTiltDeg; input.keyTilt = 0;
@@ -281,7 +303,6 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     const score = G_.bolts * 10 + (G_.goldgear ? 200 : 0) + (G_.breaks === 0 ? 300 : 0) + timeBonus;
     const newBest = save.record(c.id, { time: t, score, medal });
     const idx = COURSES.indexOf(c);
-    if (COURSES[idx + 1]) save.unlock(COURSES[idx + 1].id);
     G_.state = 'menu';
     const r = { courseId: c.id, nextId: (COURSES[idx + 1] || {}).id || null, time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, score, medal, newBest, timeBonus };
     G_.lastResult = r;
@@ -292,8 +313,13 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   }
 
   function pushCourses() {
+    // 解放は best から計算する：最初のコース、または1つ前のコースをクリア済み（旧セーブの unlocked 一覧も有効）
     const best = save.best(), un = save.unlocked();
-    ui.setCourses(COURSES.map((c, i) => ({ id: c.id, name: c.name, unlocked: i === 0 || un.includes(c.id), best: best[c.id] || null })));
+    ui.setCourses(COURSES.map((c, i) => ({
+      id: c.id, name: c.name, world: c.world ?? 1, theme: c.theme || null, desc: c.desc,
+      unlocked: i === 0 || !!best[COURSES[i - 1].id] || un.includes(c.id),
+      best: best[c.id] || null,
+    })));
   }
 
   function updateHUD(force) {
@@ -316,11 +342,43 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     ui.showScreen('hud');
   }
 
+  // ---- 画面外の仕掛けを止める・当たり判定を近くだけにする（長いコース対策）----
+  function partBounds(p) {
+    const xs = [], ys = [];
+    for (const k of ['x', 'x1', 'x2']) if (typeof p[k] === 'number') xs.push(p[k]);
+    for (const k of ['y', 'y1', 'y2']) if (typeof p[k] === 'number') ys.push(p[k]);
+    const ext = Math.max(p.len || 0, p.r || 0, p.h || 0, p.w || 0, Math.hypot(p.dx || 0, p.dy || 0), 4);
+    return { x0: Math.min(...xs) - ext, x1: Math.max(...xs) + ext, y0: Math.min(...ys) - ext, y1: Math.max(...ys) + ext };
+  }
+  const near = { colliders: [], hazards: [] };
+  function refreshNear() {
+    if (!G_.course) return;
+    const o = cartOrigin(body), x = o.x, y = o.y + 0.4;
+    for (const rt of G_.runtimes) {
+      const b = rt.bb;
+      rt.active = !(x < b.x0 - ACT_X || x > b.x1 + ACT_X || y < b.y0 - ACT_Y || y > b.y1 + ACT_Y);
+    }
+    const R = 9;
+    near.colliders.length = 0; near.hazards.length = 0;
+    const inBox = (c, m) => {
+      if (c.kind === 'seg') {
+        const r = (c.r || 0) + m;
+        return !(Math.max(c.ax, c.bx) + r < x - 0 || Math.min(c.ax, c.bx) - r > x + 0 || Math.max(c.ay, c.by) + r < y || Math.min(c.ay, c.by) - r > y);
+      }
+      return Math.abs(c.x - x) < c.r + m && Math.abs(c.y - y) < c.r + m;
+    };
+    for (const rt of G_.runtimes) {
+      if (!rt.active) continue;
+      for (const c of rt.colliders) if (inBox(c, R)) near.colliders.push(c);
+      for (const h of rt.hazards) if (inBox(h, R + 3)) near.hazards.push(h);
+    }
+  }
+
   // ---- 1ステップの物理と判定 ----
   function simStep(dt) {
     G_.simTime += dt;
     const ctx = { a: input.a, b: input.b, time: G_.simTime, sfx, cart: body };
-    for (const rt of G_.runtimes) rt.update(dt, ctx);
+    for (const rt of G_.runtimes) if (rt.active) rt.update(dt, ctx);
     if (G_.state !== 'play') return;
 
     G_.time += dt;
@@ -328,9 +386,9 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     const ang = input.tilt * G_.maxTilt * (G_.maxTiltDeg > DEFAULT_MAX_TILT + 4 ? 1 : PHYS_GAIN);
     G_.gravAngle = ang;
     const og0 = cartOrigin(body);
-    const world = { colliders: G_.colliders, gx: G * Math.sin(ang), gy: -G * Math.cos(ang), ax: 0, ay: 0 };
+    const world = { colliders: near.colliders, gx: G * Math.sin(ang), gy: -G * Math.cos(ang), ax: 0, ay: 0 };
     for (const rt of G_.runtimes) {
-      if (!rt.force) continue;
+      if (!rt.force || !rt.active) continue;
       const f = rt.force(og0.x, og0.y);
       if (f) { world.ax += f.x; world.ay += f.y; }
     }
@@ -356,13 +414,13 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
         if (lean > 70 * Math.PI / 180 && !body.grounded) { G_.flipT = (G_.flipT || 0) + dt; if (G_.flipT > 0.6) return breakCart('flip'); } else G_.flipT = 0;
       } else G_.flipT = 0;
     }
-    if (hitsHazard(body, G_.hazards)) return breakCart('hazard');
+    if (hitsHazard(body, near.hazards)) return breakCart('hazard');
     if (og1.y < (G_.course.killY ?? -10)) return breakCart('fall');
 
     // 取得物・チェックポイント・ゴール・看板
     for (const p of G_.parts) {
       const rt = p.rt;
-      if (!rt.trigger) continue;
+      if (!rt.trigger || !rt.active) continue;
       const hit = rt.trigger(og1.x, og1.y);
       switch (rt.type) {
         case 'bolt':
@@ -415,12 +473,14 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     // 仕掛け
     for (const p of G_.parts) {
       const s = p.rt.state;
+      if (!p.rt.active) { p.wrap.visible = false; continue; }
       if (p.vis && p.vis.update) { safe(() => p.vis.update(dt, s)); }
       else if (p.vis) {
         if (ROTATING.has(p.rt.type)) p.wrap.rotation.z = s.angle;
         else p.wrap.position.set(s.offset.x, s.offset.y, 0);
       }
-      if (p.hideT > 0) { p.hideT -= dt; if (p.hideT <= 0) p.wrap.visible = false; }
+      if (p.hideT > 0) { p.hideT -= dt; if (p.hideT <= 0) p.gone = true; }
+      p.wrap.visible = !p.gone && p.rt.active;
     }
 
     // カメラ：先読み追従＋重力と同じだけロール
@@ -460,6 +520,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     if (G_.state !== 'paused' && G_.state !== 'menu') {
       acc += dt;
       let n = 0;
+      refreshNear();
       while (acc >= STEP && n < 8) { simStep(STEP); acc -= STEP; n++; }
       if (n === 8) acc = 0;
       if (G_.state === 'broken') { G_.stateTimer -= dt; if (G_.stateTimer <= 0) respawn(); }
@@ -472,13 +533,24 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   }
   requestAnimationFrame(frame);
 
+  // 画面の向き「横固定」：Android 等では screen.orientation.lock を試す。使えない（iPhone など）ときは UI が CSS で90°回転する
+  function applyOrientationLock() {
+    const so = screen.orientation;
+    if (!so) return;
+    try {
+      if (settings.orientation === 'landscape' && so.lock) {
+        Promise.resolve(so.lock('landscape')).then(() => ui.setNativeLandscape && ui.setNativeLandscape(true)).catch(() => ui.setNativeLandscape && ui.setNativeLandscape(false));
+      } else if (so.unlock) { so.unlock(); ui.setNativeLandscape && ui.setNativeLandscape(false); }
+    } catch (e) { ui.setNativeLandscape && ui.setNativeLandscape(false); }
+  }
+
   function enterFullscreen() {
     const el = document.documentElement;
     const f = el.requestFullscreen || el.webkitRequestFullscreen;
     if (!f) return 'unsupported';
     try {
       const r = f.call(el, { navigationUI: 'hide' });
-      Promise.resolve(r).then(() => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) { /* 無視 */ } }).catch(() => {});
+      Promise.resolve(r).then(() => applyOrientationLock()).catch(() => {});
       return 'ok';
     } catch (e) { return 'unsupported'; }
   }
@@ -489,7 +561,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
 
   // ---- UI から呼ばれるもの ----
   const handlers = {
-    onStart: (id) => { sfx.unlock(); if (isTouch) enterFullscreen(); startCourse(id); },
+    onStart: (id) => { sfx.unlock(); if (isTouch) enterFullscreen(); applyOrientationLock(); startCourse(id); },
     // 全画面（ユーザー操作の中で呼ぶ）。'ok' | 'unsupported'。iPhone の Safari は API が無いので 'unsupported'
     onFullscreen: () => (document.fullscreenElement || document.webkitFullscreenElement) ? exitFullscreen() : enterFullscreen(),
     onResume: () => resume(),
@@ -503,7 +575,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
       sfx.unlock(); if (isTouch) enterFullscreen();
       startCourse(p.courseId, p);
     },
-    onSettings: (s) => { settings = { ...settings, ...s }; save.setSettings(settings); applySettings(); },
+    onSettings: (s) => { const o = settings.orientation; settings = { ...settings, ...s }; save.setSettings(settings); applySettings(); if (settings.orientation !== o) applyOrientationLock(); },
     // ボタン押下の中で同期的に呼ぶこと（iOS の許可ダイアログ）
     // 戻り値は 'granted'|'denied'|'unsupported' の Promise（UI が表示とスワイプ切替に使う）
     onRequestGyro: () => {
@@ -525,6 +597,8 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     },
     onRecenter: () => { input.recenter(); },
     onPause: () => pause(),
+    // UI が画面を90°回した／戻した（画面の向き「横固定」）
+    onRotate: () => { input.gyro.base = null; resizeLater(); },
   };
 
   pushCourses();

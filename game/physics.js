@@ -205,12 +205,17 @@ export function stepCart(b, world, dt) {
     tangential += v.x * tx + v.y * ty;
   }
   if (wheelGround) {
-    const damp = Math.exp(-0.1 * dt);
-    // 相対速度の接線成分だけ減衰させたいが簡略化として全体に軽くかける（面の速度は保つ）
+    // 転がり抵抗：弱い速度比例の減衰＋一定の減速（足場ごとに col.damp / col.rollRes。ice は両方0）
     const k0 = contacts.find(k => k.c.wheel && k.pen >= -0.005);
     const sv = surfVel(k0.col, k0.px, k0.py);
-    b.vx = sv.x + (b.vx - sv.x) * damp;
-    b.vy = sv.y + (b.vy - sv.y) * damp;
+    const damp = Math.exp(-(k0.col.damp ?? 0.1) * dt);
+    let rx = (b.vx - sv.x) * damp, ry = (b.vy - sv.y) * damp;
+    const rr = k0.col.rollRes ?? 0.35;
+    if (rr > 0) {
+      const sp = Math.hypot(rx, ry), dv = rr * dt;
+      if (sp <= dv) { rx = 0; ry = 0; } else { rx -= rx / sp * dv; ry -= ry / sp * dv; }
+    }
+    b.vx = sv.x + rx; b.vy = sv.y + ry;
     tangential /= wheelGround;
   }
   b.grounded = wheelGround > 0;

@@ -39,7 +39,7 @@ export const COURSES = [{
   ],
   par: { gold: 60, silver: 90 },
 }, {
-  id: 'c2', name: 'テスト2（坂）', killY: -12,
+  id: 'c2', name: 'テスト2（坂）', killY: -12, maxTilt: 90,
   spawn: { x: 0, y: 0 },
   parts: [
     { type: 'girder', x1: -3, y1: 0, x2: 8, y2: 0 },
@@ -48,4 +48,30 @@ export const COURSES = [{
     { type: 'goal', x: 28, y: -4 },
   ],
   par: { gold: 20, silver: 30 },
+}, {
+  id: 'c3', name: 'テスト3（新ギミック）', killY: -10, world: 2, theme: 'sea',
+  spawn: { x: 0, y: 0 },
+  parts: [
+    { type: 'girder', x1: -4, y1: 0, x2: 12, y2: 0 },
+    // shuttle：Aを押している間、(14,0)→(24,0)を動く
+    { type: 'shuttle', x1: 14, y1: 0, x2: 24, y2: 0, w: 3.2, speed: 1.2, key: 'A' },
+    { type: 'girder', x1: 26, y1: 0, x2: 40, y2: 0 },
+    // buoy
+    { type: 'buoy', x: 43, y: 0, w: 3, sink: 0.8, bob: 0.25, period: 3.2 },
+    { type: 'girder', x1: 46, y1: 0, x2: 56, y2: 0 },
+    // current（右向きに押す）
+    { type: 'current', x: 52, y: 0, w: 6, h: 3, fx: 4, fy: 0 },
+    // ice
+    { type: 'ice', x1: 56, y1: 0, x2: 74, y2: 0 },
+    { type: 'girder', x1: 74, y1: 0, x2: 82, y2: 0 },
+    // gust（左から吹く／右へ吹く）
+    { type: 'gust', x: 78, y: 0, w: 6, h: 3, fx: 6, fy: 0, period: 6, duty: 0.5, phase: 0 },
+    { type: 'girder', x1: 82, y1: 0, x2: 88, y2: 0 },
+    // turntable
+    { type: 'turntable', x: 91, y: 0, len: 4, speed: 30, key: 'B' },
+    { type: 'girder', x1: 94, y1: 0, x2: 110, y2: 0 },
+    { type: 'checkpoint', x: 100, y: 0 },
+    { type: 'goal', x: 108, y: 0 },
+  ],
+  par: { gold: 90, silver: 120 },
 }];

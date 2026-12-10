@@ -120,6 +120,24 @@ function buildCartMode() {
   };
 }
 
+function buildParts3() {
+  clearWorld();
+  const root = new THREE.Group();
+  const P = [
+    { type: 'girder', x1: -4, y1: 0, x2: 40, y2: 0 },
+    { type: 'shuttle', x1: 0, y1: 0.6, x2: 6, y2: 0.6, w: 2.4 },
+    { type: 'buoy', x: 9, y: 0.6, w: 3 },
+    { type: 'current', x: 14, y: 0, w: 4, h: 3, fx: 8, fy: 0 },
+    { type: 'ice', x1: 18, y1: 0.6, x2: 23, y2: 0.6 },
+    { type: 'gust', x: 27, y: 0, w: 4, h: 3, fx: 10, fy: 0 },
+    { type: 'turntable', x: 33, y: 1.2, len: 4, speed: 30 },
+  ];
+  const views = P.map((p) => { const v = createPart(THREE, p); root.add(v.object); return v; });
+  const bg = createBackground(THREE, { id: 'p3', theme: q.get('theme') || 'sea', parts: [{ type: 'girder', x1: -4, y1: 0, x2: 40, y2: 0 }] });
+  root.add(bg.object); scene.add(root);
+  Object.assign(view, { x: q.has('px') ? +q.get('px') : 16, y: 1.5, dist: q.has('pd') ? +q.get('pd') : 24, yaw: 0, pitch: 0 });
+  world = { root, update(dt) { for (const v of views) v.update && v.update(dt); bg.update(dt, camera); } };
+}
 function buildPartsMode() {
   clearWorld();
   const root = new THREE.Group();
@@ -150,7 +168,8 @@ function buildPartsMode() {
 
 function buildCourseMode(idx) {
   clearWorld();
-  const course = COURSES[idx];
+  const course = { ...COURSES[idx] };
+  if (q.get('theme')) course.theme = q.get('theme');
   const root = new THREE.Group();
   root.add(createGirderBatch(THREE, course.parts).object);
   const bolts = createBoltBatch(THREE, course.parts); root.add(bolts.object);
@@ -244,7 +263,7 @@ function setMode(m) {
   document.getElementById('courseCtl').classList.toggle('hide', m !== 'course');
   document.getElementById('ab').classList.toggle('hide', m !== 'course');
   document.getElementById('map').classList.toggle('hide', m !== 'course' || !document.getElementById('mapBtn').classList.contains('on'));
-  if (m === 'cart') buildCartMode(); else if (m === 'parts') buildPartsMode(); else buildCourseMode(+sel.value);
+  if (m === 'cart') buildCartMode(); else if (m === 'parts') buildPartsMode(); else if (m === 'parts3') buildParts3(); else buildCourseMode(+sel.value);
 }
 document.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
 document.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => {

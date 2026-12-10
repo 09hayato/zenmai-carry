@@ -309,7 +309,7 @@
 .zc-rotate svg { width: 28px; height: 28px; animation: zc-turn 2s ease-in-out infinite; }
 .zc-rotate button { appearance: none; border: 0; background: none; font-size: 20px; width: 40px; height: 40px; cursor: pointer; color: var(--zc-brown); }
 @keyframes zc-turn { 30%, 70% { transform: rotate(-90deg); } }
-@media (orientation: portrait) { .zc-root.touch.ingame:not(.rot-ok) .zc-rotate { display: flex; } }
+@media (orientation: portrait) { .zc-root.touch.ingame:not(.rot-ok):not(.zc-rot) .zc-rotate { display: flex; } }
 
 /* 指で触る端末：操作部品は 56px 以上 */
 @media (pointer: coarse) {
@@ -344,24 +344,22 @@
   .zc-time { min-width: 120px; }
   .zc-tbtn { width: 84px; height: 84px; } .zc-tbtn b { font-size: 30px; }
 }
-@media (max-width: 560px) { .zc-help .cols { grid-template-columns: 1fr; } .zc-result .zc-panel { grid-template-columns: 1fr; justify-items: center; } .zc-rows { width: 100%; } }
+@media (max-width: 560px) { .zc-root:not(.zc-rot) .zc-help .cols { grid-template-columns: 1fr; } .zc-root:not(.zc-rot) .zc-result .zc-panel { grid-template-columns: 1fr; justify-items: center; } .zc-rows { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .zc-gears svg, .zc-logo .key, .zc-medal .rays svg { animation: none !important; } }
 
 /* 縦持ちレイアウト：HUD を詰め、ボタンは下に大きく */
 @media (orientation: portrait) and (max-width: 700px) {
-  .zc-hud .top { flex-wrap: wrap; }
-  .zc-time { min-width: 0; }
-  .zc-pad { height: 50%; }
-  .zc-root.touch .zc-tilt { top: calc(max(10px, env(safe-area-inset-top)) + 104px); }
-  .zc-hud .right { width: 100%; justify-content: flex-end; }
-  .zc-pad .hint.l { left: 8%; } .zc-pad .hint.r { right: 8%; }
-  .zc-rotate { top: 40%; }
-  .zc-result .zc-panel, .zc-settings .zc-panel, .zc-help .zc-panel, .zc-pause .zc-panel { width: calc(100vw - 20px); }
-  .zc-set { grid-template-columns: 1fr; gap: 6px; }
-  .zc-set label { margin-top: 6px; }
-  .zc-cards { flex-direction: column; flex-wrap: nowrap; align-items: center; overflow-y: auto; overflow-x: hidden; }
-  .zc-card { width: min(320px, 92vw); }
-  .zc-select { justify-content: flex-start; overflow-y: auto; }
+  .zc-root:not(.zc-rot) .zc-hud .top { flex-wrap: wrap; }
+  .zc-root:not(.zc-rot) .zc-time { min-width: 0; }
+  .zc-root:not(.zc-rot) .zc-pad { height: 50%; }
+  .zc-root.touch:not(.zc-rot) .zc-tilt { top: calc(max(10px, env(safe-area-inset-top)) + 104px); }
+  .zc-root:not(.zc-rot) .zc-hud .right { width: 100%; justify-content: flex-end; }
+  .zc-root:not(.zc-rot) .zc-pad .hint.l { left: 8%; } .zc-root:not(.zc-rot) .zc-pad .hint.r { right: 8%; }
+  .zc-root:not(.zc-rot) .zc-rotate { top: 40%; }
+  .zc-root:not(.zc-rot) .zc-result .zc-panel, .zc-root:not(.zc-rot) .zc-settings .zc-panel, .zc-root:not(.zc-rot) .zc-help .zc-panel, .zc-root:not(.zc-rot) .zc-pause .zc-panel { width: calc(100vw - 20px); }
+  .zc-root:not(.zc-rot) .zc-set { grid-template-columns: 1fr; gap: 6px; }
+  .zc-root:not(.zc-rot) .zc-set label { margin-top: 6px; }
+
 }
 
 
@@ -463,3 +461,58 @@
   .zc-gyro-row { gap: 2px; }
 }
 .zc-btn[hidden] { display: none; }
+
+/* ---------- ワールドタブ・コースの一覧（30コース対応） ---------- */
+.zc-select { gap: 10px; padding: 64px 16px 16px; justify-content: flex-start; }
+.zc-nature.zc-select { background: var(--zc-scene-sel, var(--zc-scene)) center bottom / cover no-repeat, #8fc4c8; }
+.zc-tabs { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.zc-tab { appearance: none; cursor: pointer; position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 18px 6px 8px;
+  border: 3px solid var(--zc-brown); border-radius: 28px; color: var(--zc-brown); font-family: var(--zc-pop); font-size: 17px;
+  background-color: #efe0bf; background-image: var(--zc-fiber), linear-gradient(180deg, #f4e8cc, #e9d6ad); background-size: 96px 96px, auto; box-shadow: 0 4px 0 rgba(30,15,6,.45); }
+.zc-tab .wn { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--wc, #6f9a5a); color: #fffaf0; border: 3px solid var(--zc-brown); font-size: 18px; -webkit-text-stroke: 0; }
+.zc-tab .wp { font-family: var(--zc-font); font-size: 12px; font-weight: 800; opacity: .7; }
+.zc-tab.on { background-image: var(--zc-fiber), linear-gradient(180deg, #ecc977, #d2a850); box-shadow: 0 1px 0 rgba(30,15,6,.45); transform: translateY(3px); }
+.zc-tab.locked { filter: grayscale(.9); opacity: .75; }
+.zc-tab .lk { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); width: 26px; height: 26px; z-index: 2; }
+.zc-tab .lk svg { width: 100%; height: 100%; }
+.zc-tab:focus-visible { outline: 3px solid var(--zc-lamp); outline-offset: 3px; }
+.zc-cards { display: grid; grid-template-columns: repeat(5, 156px); gap: 12px; justify-content: center; max-width: 100%; max-height: calc(100dvh - 190px); overflow-y: auto; padding: 4px 8px 14px; flex-wrap: nowrap; touch-action: pan-y; }
+.zc-card { width: auto; }
+.zc-card .art { height: 62px; }
+.zc-card .num { width: 34px; height: 34px; font-size: 15px; left: 6px; top: 6px; }
+.zc-card .body { padding: 8px 10px 10px; }
+.zc-card .name { font-size: 13px; line-height: 1.3; min-height: 34px; display: flex; align-items: center; }
+.zc-card .best { margin-top: 6px; padding-top: 6px; font-size: 13px; gap: 6px; }
+.zc-card .best .m { width: 28px; height: 28px; }
+.zc-card .lock svg { width: 30px; height: 30px; } .zc-card .lock { font-size: 11px; text-align: center; padding: 0 6px; }
+.zc-card .rib { position: absolute; right: 0; top: 8px; display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px 2px 6px; font-family: var(--zc-pop); font-size: 11px; color: var(--zc-cream); background: var(--zc-red); border: 2px solid var(--zc-brown); border-right: 0; border-radius: 8px 0 0 8px; z-index: 3; }
+.zc-card.special { border-color: #6b4428; box-shadow: inset 0 0 0 3px var(--zc-brass-hi), 0 0 0 3px var(--zc-brass), 0 7px 0 rgba(30,15,6,.45), 0 0 22px rgba(255,215,110,.55); }
+.zc-card.special .num { background: radial-gradient(circle at 35% 30%, #fff4bf, #f2c443 60%, #a07814); }
+@media (max-width: 860px) { .zc-cards { grid-template-columns: repeat(4, 150px); } }
+@media (max-width: 700px) { .zc-cards { grid-template-columns: repeat(3, 150px); } }
+@media (max-width: 520px) { .zc-cards { grid-template-columns: repeat(2, minmax(0, 156px)); } }
+@media (max-height: 520px) {
+  .zc-select { padding-top: 12px; gap: 6px; }
+  .zc-select .zc-back { position: absolute; left: 10px; top: 8px; }
+  .zc-select h2.zc-head { font-size: 18px; position: absolute; left: 50%; top: 14px; transform: translateX(-50%); margin: 0; }
+  .zc-tabs { margin-top: 48px; }
+  .zc-cards { max-height: calc(100dvh - 130px); }
+  .zc-card .art { height: 44px; } .zc-card .name { min-height: 0; }
+}
+
+@media (max-height: 520px), (max-width: 640px) { .zc-cards { overflow-x: hidden; overflow-y: auto; padding: 4px 6px 14px; justify-content: center; } .zc-card { width: auto; flex: none; } }
+@media (orientation: portrait) and (max-width: 700px) { .zc-cards { flex-direction: row; } .zc-card { width: auto; } }
+
+.zc-card .lock span { display: none; }
+.zc-card.locked .lock { background: rgba(30,18,10,.35); }
+/* 回転表示（横固定で縦持ちの時）：縦向き用の指定を打ち消す */
+.zc-root.zc-rot .zc-rotate { display: none !important; }
+.zc-root.zc-rot .zc-tilt { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 54px); }
+.zc-root.zc-rot .zc-title { justify-content: flex-start; overflow-y: auto; gap: 8px; }
+.zc-root.zc-rot .zc-logo .key { display: none; }
+.zc-root.zc-rot .zc-logo h1 { font-size: 40px; }
+.zc-root.zc-rot .zc-title .zc-btns { width: min(540px, 88vh); display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.zc-root.zc-rot .zc-title .zc-btns .zc-cont { grid-column: 1 / -1; }
+.zc-root.zc-rot .zc-help .cols { grid-template-columns: 1fr 1fr; }
+.zc-root.zc-rot .zc-result .zc-panel { grid-template-columns: 140px 1fr; }
+.zc-cards { grid-auto-rows: max-content; align-content: start; grid-template-rows: none; }

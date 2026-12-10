@@ -1,4 +1,8 @@
-// design/courses.js — ゼンマイ・キャリー 5コースのデータ
+// design/courses.js — ゼンマイ・キャリーのコースデータ（c1〜c10＝森。c11〜c20 は courses_w2.js、c21〜c30 は courses_w3.js）
+// v3：各コースに world/theme（forest/sea/mountain）。書き方の関数は course_kit.js。海のコースは modules.js の部品を並べて作る。
+//   c10 は世界1の腕試し（c2・c3・c6・c4・c7・c9 をつなげた約6分）、c20 は世界2の腕試し（約5.5分）。
+//   自動操縦：node tools/sim/play.mjs c12（tools/sim/README.md）。転がり抵抗（0.35m/s²）が入ったので、坂では傾けないと止まる。
+//   A を押すものは近づけすぎない：リフトの直後にシャトルを置くとリフトで A を押す間にシャトルが先に動く。間に 8m 以上の道を置く。
 // 座標は2D（x右, y上, 1=約1m）。角度はラジアン。parts の形は spec.md 8章＋決定ログ（ゲーム本体の取り決め）に従う。
 //   girder/crumble/lift/conveyor : 線分が上面（厚み0.3は下側）。床は x1 < x2 で書く。x1 === x2 は縦の壁。
 //   lift     : A を押す間 speed(m/s) で (dx,dy) まで動き、離すと戻る
@@ -26,29 +30,9 @@
 //   ・ボルトは床の上 0.9（台車の中心の高さ付近）に置く
 //   数値（speed・power・fan の力）は物理の初期値。ゲーム本体の実測で調整してよい（変えたら企画に報告）
 
-// ---- 書きやすくするための小さな関数（出力はただのオブジェクト） ----
-const G = (x1, y1, x2, y2) => ({ type: 'girder', x1, y1, x2, y2 });
-const W = (x, y1, y2) => ({ type: 'girder', x1: x, y1, x2: x, y2 });            // 縦の壁
-const lift = (x1, y1, x2, y2, dx, dy, speed = 1.5) => ({ type: 'lift', x1, y1, x2, y2, dx, dy, speed, key: 'A' });
-const spring = (x, y, w = 1.4, power = 8.5) => ({ type: 'launcher', x, y, w, power, key: 'B' });
-const seesaw = (x, y, len, maxAngle = 0.28) => ({ type: 'seesaw', x, y, len, maxAngle });
-const rotor = (x, y, r, arms, speed) => ({ type: 'rotor', x, y, r, arms, speed });
-const belt = (x1, y1, x2, y2, speed) => ({ type: 'conveyor', x1, y1, x2, y2, speed });
-const fan = (x, y, w, h, fx, fy) => ({ type: 'fan', x, y, w, h, fx, fy });
-const crumble = (x1, y1, x2, y2) => ({ type: 'crumble', x1, y1, x2, y2 });
-const gate = (x, y, h = 2.4) => ({ type: 'gate', x, y, h, key: 'A' });
-const hammer = (x, y, len, amp, period) => ({ type: 'hammer', x, y, len, amp, period });
-const spikes = (x, y, r) => ({ type: 'spikes', x, y, r });
-const cp = (x, y) => ({ type: 'checkpoint', x, y });
-const goal = (x, y) => ({ type: 'goal', x, y });
-const sign = (x, y, text) => ({ type: 'sign', x, y, text });
-const bolt = (x, y) => ({ type: 'bolt', x, y });
-const gold = (x, y) => ({ type: 'goldgear', x, y });
-// 床 (x1,y1)-(x2,y2) の上 0.9 に n 個のボルトを並べる
-const bolts = (x1, y1, x2, y2, n) => Array.from({ length: n }, (_, i) => {
-  const k = n === 1 ? 0.5 : i / (n - 1);
-  return bolt(+(x1 + (x2 - x1) * k).toFixed(2), +(y1 + (y2 - y1) * k + 0.9).toFixed(2));
-});
+import { COURSES_W2 } from './courses_w2.js?v=20261210g';
+import { COURSES_W3 } from './courses_w3.js?v=20261210g';
+import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, arc, cb, shuttle, buoy, current, ice, gust, turntable } from './course_kit.js?v=20261210g';
 
 // =====================================================================
 // コース1「はじめの歯車室」：傾き・リフト(A)・バネ(B)だけ。約1.5分
@@ -293,10 +277,6 @@ const c4 = {
 //   ・最大傾き maxTilt=90：横に倒すと重力が横向きになり、壁に車輪で立てる（壁のぼりの縦穴は風でのぼる）
 //   ★ 自動操縦（/tmp/sim）で確認する。変えたら企画に報告
 // =====================================================================
-const cb = (x1, y1, x2, y2, n) => Array.from({ length: n }, (_, i) => {   // 天井ぞいに n 個（天井の線が (x1,y1)-(x2,y2)）
-  const k = n === 1 ? 0.5 : i / (n - 1);
-  return bolt(+(x1 + (x2 - x1) * k).toFixed(2), +(y1 + (y2 - y1) * k - 1.9).toFixed(2));
-});
 const c5 = {
   id: 'c5', name: 'うきうき回廊', killY: -9, maxTilt: 90,
   spawn: { x: 1.5, y: 0 },
@@ -415,14 +395,6 @@ const c7 = {
 //   スタートは床（y=0）の上に、レールの先を y=1.10（床+1.10）で差し込む。傾き最大90°の「横向きの重力」で加速する。
 //   rail(x1,y1,x2,y2) / arc(中心, 半径, 開始角, 終了角) で書く。1つの半円は 5°きざみの線分（継ぎ目の衝撃を小さくする）
 // =====================================================================
-const arc = (cx, cy, r, a0, a1, step = 5) => {
-  const n = Math.max(2, Math.round(Math.abs(a1 - a0) / Math.abs(step))), out = [];
-  for (let i = 0; i < n; i++) {
-    const t0 = (a0 + (a1 - a0) * i / n) * Math.PI / 180, t1 = (a0 + (a1 - a0) * (i + 1) / n) * Math.PI / 180;
-    out.push(G(+(cx + r * Math.cos(t0)).toFixed(3), +(cy + r * Math.sin(t0)).toFixed(3), +(cx + r * Math.cos(t1)).toFixed(3), +(cy + r * Math.sin(t1)).toFixed(3)));
-  }
-  return out;
-};
 const RR = 5;
 const c8 = {
   id: 'c8', name: 'ジェットコースター', killY: -9, maxTilt: 90,
@@ -500,42 +472,47 @@ const c9 = {
 };
 
 // =====================================================================
-// コース10「時計塔のてっぺん」：最終コース。風で天井にはりつく坂（c5 の技）で登り、ハンマー・崩れる橋・バネ・ベルト・送風口を越えて頂上へ
-//   天井の坂（12°）の下は床なし。上向きの風 fy=14 の中では上の車輪が天井にはりつき、坂にそって上へ運ばれる
+// コース10「時計塔の大試練」：世界1の腕試し。c2・c3・c6・c4・c7・c9 の本編をそのままつなげた長いコース（自動操縦で約6分）。
+//   つなぎ目は、前の区間のゴール床に次の区間のスタート床をそろえる（始点の壁・ゴール・終点の壁を取り除く）。
+//   金の歯車は1つだけ（c4 のもの）、サインは最初だけ。区間ごとの checkpoint は間引いて、つなぎ目に置く。
+//   c5・c8 のような傾き 90° が必要な区間は入れない（c10 全体の傾きは標準のまま）。
+//   _seg に各区間の平行移動量（dx,dy）と、区間内の仕掛けの通し番号の起点を残す（自動操縦用）。
 // =====================================================================
-const c10 = {
-  id: 'c10', name: '時計塔のてっぺん', killY: -9, maxTilt: 90,
-  spawn: { x: 1.5, y: 0 },
-  parts: [
-    // 1) トンネルの入口 → 風で天井にはりつく坂（14〜53）
-    W(-1, 0, 3), G(-1, 0, 14, 0), G(-1, 3, 14, 3),
-    sign(4.5, 0, '風に乗って\n天井の坂をのぼれ'),
-    ...bolts(6, 0, 11, 0, 3), cp(8, 0),
-    G(14, 3, 54, 11.5), G(54, 11.5, 58, 11.5),
-    fan(33.5, -3, 39, 16, 0, 14),
-    ...[18, 24, 30, 36, 42, 48].map((x) => bolt(x, +(3 + (x - 14) * 8.5 / 40 - 0.9).toFixed(2))),
-    gold(38, 7.2),
-    // 2) 着地して、ハンマー → 崩れる橋 → バネ
-    G(52, 8.4, 64, 8.4), cp(55, 8.4),
-    ...bolts(56, 8.4, 60, 8.4, 2),
-    hammer(61, 13.1, 3, 1.4, 4.0),
-    crumble(64, 8.4, 65.2, 8.4), crumble(65.2, 8.4, 66.4, 8.4), crumble(66.4, 8.4, 67.6, 8.4), crumble(67.6, 8.4, 68.8, 8.4), crumble(68.8, 8.4, 70, 8.4),
-    ...bolts(64.6, 8.4, 69.4, 8.4, 3),
-    G(70, 8.4, 71.1, 8.4), cp(70.5, 8.4),
-    spring(72.2, 8.4, 2.2, 9.4), W(73.3, 8.4, 12.6),
-    bolt(72.2, 11.0), bolt(72.9, 13.2),
-    // 3) 向かい風のベルト → 送風口で +4
-    G(73.3, 12.6, 92, 12.6), cp(75, 12.6),
-    belt(77, 12.6, 83, 12.6, -1.8),
-    ...bolts(78, 12.6, 82, 12.6, 3),
-    fan(88, 12.6, 4.2, 4.8, 0, 11.5), W(90.2, 12.6, 16.6),
-    bolt(88.3, 14.3), bolt(88.3, 16.1),
-    // 4) 頂上（y=16.6）：ゴール
-    G(89.2, 16.6, 101, 16.6), W(101, 16.6, 20),
-    ...bolts(92, 16.6, 97, 16.6, 3),
-    goal(98, 16.6),
-  ],
-  par: { gold: 60, silver: 100 },
-};
+function chainCourse(id, name, segs, extra = {}) {
+  const parts = [], seg = [], counts = {};
+  let ox = -1, oy = 0;
+  segs.forEach((sg, i) => {
+    const c = sg.c, last = i === segs.length - 1;
+    const sdx = ox + 1, sdy = oy;                     // ローカル x=-1 が実 x=ox（前の区間の終点）に重なる
+    seg.push({ id: c.id, dx: sdx, dy: sdy, counts: { ...counts } });
+    const isWall = (p, w) => p.type === 'girder' && p.x1 === p.x2 && p.x1 === w[0] && Math.min(p.y1, p.y2) === w[1] && Math.max(p.y1, p.y2) === w[2];
+    for (const p of c.parts) {
+      let q = { ...p };
+      if (i > 0 && sg.dropStart.some((w) => isWall(p, w))) continue;
+      if (sg.dropEnd && sg.dropEnd.some((w) => isWall(p, w))) continue;
+      if (!last && p.type === 'goal') continue;
+      if (p.type === 'sign' && i > 0) continue;
+      if (p.type === 'goldgear' && !sg.gold) { q = { type: 'bolt', x: p.x, y: p.y }; }
+      if (p.type === 'checkpoint' && !sg.cps.some(([x, y]) => x === p.x && y === p.y)) continue;
+      for (const k of ['x', 'x1', 'x2']) if (q[k] != null) q[k] = +(q[k] + sdx).toFixed(3);
+      for (const k of ['y', 'y1', 'y2']) if (q[k] != null) q[k] = +(q[k] + sdy).toFixed(3);
+      parts.push(q);
+      counts[q.type] = (counts[q.type] || 0) + 1;
+    }
+    if (i > 0) { const j = cp(+(sdx + 3).toFixed(2), sdy); parts.push(j); counts.checkpoint = (counts.checkpoint || 0) + 1; }
+    ox = sg.endX + sdx; oy = sg.endY + sdy;             // 次の区間の始点（この区間の終点の床の端）
+  });
+  return { id, name, killY: -9, spawn: { x: 1.5, y: 0 }, parts, _seg: seg, ...extra };
+}
+const c10 = chainCourse('c10', '時計塔の大試練', [
+  { c: c2, dropStart: [], dropEnd: [[140, 8.6, 11.5]], endX: 140, endY: 8.6, cps: [[60, 3]], gold: false },
+  { c: c3, dropStart: [[-1, 0, 3.2]], dropEnd: [[155, 9.6, 12.5]], endX: 155, endY: 9.6, cps: [[65.5, 7], [111, 11]], gold: false },
+  { c: c6, dropStart: [[-1, 0, 3.2]], dropEnd: [[41, 16.5, 20]], endX: 41, endY: 16.5, cps: [[26.5, 7.5]], gold: false },
+  { c: c4, dropStart: [[-1, 0, 3.2]], dropEnd: [[110, 14.2, 17.5]], endX: 110, endY: 14.2, cps: [[52, 7.1]], gold: true },
+  { c: c7, dropStart: [[-1, 0, 3]], dropEnd: [[24, 16, 20]], endX: 24, endY: 16, cps: [[9, 8]], gold: false },
+  { c: c9, dropStart: [[-1, 0, 3]], dropEnd: [], endX: 0, endY: 0, cps: [[16, 4], [18.5, 12]], gold: false },
+], { par: { gold: 330, silver: 480 } });
 
-export const COURSES = [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10];
+const W1 = [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10].map((c) => ({ world: 1, theme: 'forest', ...c }));
+// ワールド2（海 c11〜c20）は courses_w2.js、ワールド3（高山 c21〜c30）は courses_w3.js
+export const COURSES = [...W1, ...COURSES_W2, ...COURSES_W3];
