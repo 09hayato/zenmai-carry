@@ -30,6 +30,7 @@
 </div>
 <script type="module">
 import { initUI } from './ui.js';
+import { SKINS } from '../design/skins.js';
 
 const params = new URLSearchParams(location.search);
 if (location.hash || params.has('clean')) document.body.classList.add('clean');
@@ -58,8 +59,7 @@ const refresh = () => ui.setCourses(COURSES.map((c, i) => c.ura
 refresh();
 
 // スキン・ウォレット（プレビュー用）
-let wallet = { bolts: 130, owned: ['default'], equipped: 'default' };
-const SKINS = [{ id: 'default', name: 'ふつう', price: 0, colors: ['#d8b45c', '#efe0bf'] }, { id: 'peach', name: '桃色フェルト', price: 60, colors: ['#f0a8b4', '#f7eed9'] }];
+let wallet = { bolts: +(params.get('bolts') ?? 130), owned: ['default'], equipped: 'default' };
 const pushWallet = () => ui.setWallet({ bolts: wallet.bolts, skins: SKINS.map(s => ({ ...s, owned: wallet.owned.includes(s.id), equipped: wallet.equipped === s.id })) });
 pushWallet();
 

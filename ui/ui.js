@@ -271,7 +271,7 @@ export function initUI(root, handlers = {}, opts = {}) {
       </div>
       <div class="zc-rows">
         <div class="zc-row"><span class="ic">${ICON.clock}</span>タイム<span class="v">${fmtTime(r.time)}</span></div>
-        <div class="zc-row"><span class="ic">${ICON.bolt}</span>ボルト${r.bolts != null && r.boltsGained != null ? `<span class="tag">+${r.boltsGained}${r.boltsMax != null ? `（最大 ${r.boltsMax}）` : ''}</span>` : ''}<span class="v">${r.bolts ?? r.boltsGained ?? 0}<small style="font-size:14px;opacity:.6"> / ${r.boltsTotal ?? 0}</small></span></div>
+        <div class="zc-row"><span class="ic">${ICON.bolt}</span>ボルト<span class="v">${r.bolts ?? r.boltsGained ?? 0}<small style="font-size:14px;opacity:.6"> / ${r.boltsTotal ?? 0}</small></span></div>
         <div class="zc-row"><span class="ic">${ICON.crack}</span>こわれた回数${(r.breaks ?? 0) === 0 ? '<span class="tag">ノーミス</span>' : ''}<span class="v">${r.breaks ?? 0}</span></div>
         ${r.hasGear === false ? '' : `<div class="zc-row"><span class="ic">${ICON.goldgear}</span>黄金の歯車<span class="v">${r.goldgear ? 'あり' : 'なし'}</span></div>`}
         ${r.par && r.par.gold != null ? `<div class="zc-par">めやすタイム　金 ${fmtTime(r.par.gold)}　銀 ${fmtTime(r.par.silver)}</div>` : ''}
@@ -712,11 +712,24 @@ function uraArt(world) {
     <path d="M0 46 Q 40 36 80 48 T 150 42" fill="none" stroke="#b9c6e6" stroke-width="5" stroke-linecap="round" opacity=".9"/><path d="M0 46 Q 40 36 80 48 T 150 42" fill="none" stroke="#3f2616" stroke-width="1.2" stroke-dasharray="4 3"/></svg>`;
 }
 // スキンの色見本：車（荷台と車輪）とネジまる（頭とおなか）を2色で
-function skinSVG(colors = ['#d8b45c', '#efe0bf']) {
-  const [c1, c2] = colors;
-  return `<svg viewBox="0 0 80 60"><rect x="6" y="38" width="68" height="9" rx="3" fill="${c1}" stroke="#3f2616" stroke-width="2"/><rect x="6" y="38" width="68" height="3" fill="${c2}" opacity=".7"/>
-    <circle cx="22" cy="50" r="7" fill="${c2}" stroke="#3f2616" stroke-width="2"/><circle cx="22" cy="50" r="3" fill="${c1}"/><circle cx="58" cy="50" r="7" fill="${c2}" stroke="#3f2616" stroke-width="2"/><circle cx="58" cy="50" r="3" fill="${c1}"/>
-    <rect x="30" y="24" width="20" height="15" rx="6" fill="${c2}" stroke="#3f2616" stroke-width="2"/><circle cx="40" cy="17" r="10" fill="${c1}" stroke="#3f2616" stroke-width="2"/>
+function cssColor(v, d) {
+  if (typeof v === 'number' && Number.isFinite(v)) return '#' + (v & 0xffffff).toString(16).padStart(6, '0');
+  if (typeof v === 'string' && v) return v;
+  return d;
+}
+// colors：null（既定）| [c1,c2] | {body,cream,rim,head,belly}。色は 0xRRGGBB の数値でも '#rrggbb' でも可
+function skinColors(c) {
+  const D = { body: '#c9a04a', cream: '#efe0bf', rim: '#d8b45c', head: '#efe0bf', belly: '#efe0bf' };
+  if (Array.isArray(c)) { const [c1, c2] = c; return { body: cssColor(c1, D.body), head: cssColor(c1, D.head), rim: cssColor(c2, D.rim), cream: cssColor(c2, D.cream), belly: cssColor(c2, D.belly) }; }
+  if (c && typeof c === 'object') return { body: cssColor(c.body, D.body), cream: cssColor(c.cream, D.cream), rim: cssColor(c.rim ?? c.body, D.rim), head: cssColor(c.head ?? c.body, D.head), belly: cssColor(c.belly ?? c.cream, D.belly) };
+  return D;
+}
+// スキンの色見本：車（荷台・車輪）とネジまる（頭・おなか）
+function skinSVG(colors) {
+  const k = skinColors(colors);
+  return `<svg viewBox="0 0 80 60"><rect x="6" y="38" width="68" height="9" rx="3" fill="${k.body}" stroke="#3f2616" stroke-width="2"/><rect x="6" y="38" width="68" height="3" fill="${k.cream}" opacity=".7"/>
+    <circle cx="22" cy="50" r="7" fill="${k.cream}" stroke="#3f2616" stroke-width="2"/><circle cx="22" cy="50" r="3" fill="${k.rim}"/><circle cx="58" cy="50" r="7" fill="${k.cream}" stroke="#3f2616" stroke-width="2"/><circle cx="58" cy="50" r="3" fill="${k.rim}"/>
+    <rect x="30" y="24" width="20" height="15" rx="6" fill="${k.belly}" stroke="#3f2616" stroke-width="2"/><circle cx="40" cy="17" r="10" fill="${k.head}" stroke="#3f2616" stroke-width="2"/>
     <circle cx="36.5" cy="17" r="1.8" fill="#3f2616"/><circle cx="43.5" cy="17" r="1.8" fill="#3f2616"/><line x1="40" y1="7" x2="40" y2="2" stroke="#3f2616" stroke-width="2"/><circle cx="40" cy="2" r="2" fill="#ffc56b" stroke="#3f2616" stroke-width="1"/></svg>`;
 }
 function miniArt(world, i, special) {
