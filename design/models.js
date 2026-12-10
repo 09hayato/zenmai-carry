@@ -1,0 +1,1576 @@
+// design/models.js — ゼンマイ・キャリー コード版モデル（台車コロ車・ロボのネジまる・仕掛け・足場・背景）
+// Blender 版（design/blender/make_models.py）と同じ寸法・配色。GLB に差し替えても戻り値の形は同じ。
+//
+// 座標：x 右・y 上・z 手前（1 = 約1m）。コースの部品は世界座標でそのまま置く（object を動かさなくてよい）。
+// 軽量化：静的な部品は「頂点カラー付きの1メッシュ」にまとめる（1部品 = 1〜3ドローコール）。
+//         テクスチャはすべて canvas 生成で 512px 以下。マテリアルは MATERIALS を共有する。
+//         girder（フェルトのレーン）は createGirderBatch() で全部を2ドローコールにできる。bolt は createBoltBatch() で1ドローコール。
+//
+// partState（ゲーム本体の取り決め）：{ t, offset:{x,y}, angle, open, press, shake, fallen, active, collected }
+//   update(dt) を partState なしで呼ぶと、プレビュー用に自分で動く（デモ動作）。
+
+import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js';   // UI と共通のフェルト＋縫い目（canvas 生成）
+
+
+// ---------------- パレット（Blender 版と同じ色） ----------------
+export const PALETTE = {
+  brass: '#c9a04a', brassLight: '#e8c877', brassDark: '#8a6a2a',
+  copper: '#b0643a', copperDark: '#7a4024',
+  iron: '#3d434a', ironDark: '#25292e',
+  wood: '#b07a42', woodDark: '#6e4826',
+  cream: '#f3e7c8', enamel: '#ece6d4',
+  paint: '#2f9a96', paintDark: '#1f6a6a',
+  face: '#14232a', lcd: '#5ff5da',
+  lamp: '#ffc56b', danger: '#e2502f', dangerDark: '#8e2a1a',
+  gold: '#ffcf3a', goldDark: '#c08a12',
+  rubber: '#2b2725', bp: '#1d4a52', bpDeep: '#12303a',
+};
+const C = PALETTE;
+
+// 当たり判定・配置に使う寸法（game 側と共有）
+export const CART_DIMS = { wheelR: 0.32, wheelBase: 1.1, wheelY: -0.15, bedTop: 0.07, bedLen: 1.36, height: 1.62 };
+export const PART_DIMS = {
+  girderThick: 0.3, depth: 0.6, launcherJump: 0.4, gateWidth: 0.36, gateExtra: 0.2,
+  hammerHeadR: 0.45, rotorHubRatio: 0.25, pickupR: 0.6,
+};
+// 推奨の背景色・霧（game 側で scene.background / scene.fog に使える）
+export const SCENE_COLORS = { background: '#0d2229', fog: '#12303a', fogNear: 26, fogFar: 70 };
+
+// 共有マテリアル。最初に createXxx を呼んだ時に中身が入る（initModels(THREE) で先に作ってもよい）
+export const MATERIALS = {};
+
+// =====================================================================
+// 共通キット（THREE ごとに1回だけ作る）
+// =====================================================================
+let K = null;
+export function initModels(THREE) {
+  if (K && K.THREE === THREE) return K;
+  const T = THREE;
+  const G = {
+    box: new T.BoxGeometry(1, 1, 1),
+    cyl6: new T.CylinderGeometry(1, 1, 1, 6),
+    cyl8: new T.CylinderGeometry(1, 1, 1, 8),
+    cyl12: new T.CylinderGeometry(1, 1, 1, 12),
+    cyl16: new T.CylinderGeometry(1, 1, 1, 16),
+    sph: new T.SphereGeometry(1, 12, 8),
+    sphHi: new T.SphereGeometry(1, 18, 12),
+    plane: new T.PlaneGeometry(1, 1),
+  };
+  G.endGear = gearGeo(T, 0.2, 0.155, 8, 0.0, 0.06);
+  G.hubGear = gearGeo(T, 1.0, 0.84, 12, 0.0, 1, 0);
+  G.bigGear = gearGeo(T, 1.0, 0.9, 24, 0.12, 1, 6);
+  G.midGear = gearGeo(T, 1.0, 0.88, 16, 0.14, 1, 5);
+  G.spikeGear = spikeGeo(T, 1.0, 0.72, 10, 0.16);
+  G.spring = springGeo(T);
+
+  const tex = {
+    halo: haloTexture(T),
+    dust: dotTexture(T),
+    belt: beltTexture(T),
+    blueprint: blueprintTexture(T),
+    sky: skyTexture(T),
+    badgeA: badgeTexture(T, 'A', C.paint),
+    badgeB: badgeTexture(T, 'B', C.copper),
+  };
+  const std = (o) => new T.MeshStandardMaterial({ metalness: 0.3, roughness: 0.55, ...o });
+  const mats = {
+    vc: std({ vertexColors: true }),                                   // まとめた静的メッシュ全般
+    vcMatte: new T.MeshLambertMaterial({ vertexColors: true }),        // 背景（安い）
+    glow: new T.MeshBasicMaterial({ vertexColors: true }),             // 光る部品（ランプ・液晶）まとめ
+    lcd: new T.MeshBasicMaterial({ color: C.lcd }),
+    lamp: new T.MeshBasicMaterial({ color: C.lamp }),
+    danger: new T.MeshBasicMaterial({ color: '#ff6a3d' }),
+    gold: std({ color: C.gold, metalness: 0.55, roughness: 0.3, emissive: '#5a3a00', emissiveIntensity: 0.6 }),
+    halo: new T.MeshBasicMaterial({ map: tex.halo, transparent: true, depthWrite: false, blending: T.AdditiveBlending, color: C.lamp }),
+    haloTeal: new T.MeshBasicMaterial({ map: tex.halo, transparent: true, depthWrite: false, blending: T.AdditiveBlending, color: '#7ff0e0' }),
+    dust: new T.PointsMaterial({ map: tex.dust, size: 0.12, transparent: true, depthWrite: false, blending: T.AdditiveBlending, color: '#ffe2a8', opacity: 0.55 }),
+    wind: new T.PointsMaterial({ map: tex.dust, size: 0.22, transparent: true, depthWrite: false, blending: T.AdditiveBlending, color: '#c8fff4', opacity: 0.8 }),
+    wall: new T.MeshBasicMaterial({ map: tex.blueprint, vertexColors: true }),
+    sky: new T.MeshBasicMaterial({ map: tex.sky, depthWrite: false, fog: false }),
+    badgeA: new T.MeshBasicMaterial({ map: tex.badgeA, transparent: true }),
+    badgeB: new T.MeshBasicMaterial({ map: tex.badgeB, transparent: true }),
+    belt: std({ map: tex.belt, metalness: 0.1, roughness: 0.8 }),
+    steel: std({ color: '#cfd6da', metalness: 0.7, roughness: 0.25 }),
+  };
+  // フェルトのレーン用マテリアル（種類ごとに上面と側面の2枚。Lambert で軽く）。テクスチャは 256px 幅
+  K_felt = {};
+  const bgCv = document.createElement('canvas'); bgCv.width = bgCv.height = 256;
+  { const g = bgCv.getContext('2d'); g.fillStyle = '#f2f0e8'; g.fillRect(0, 0, 256, 256); g.drawImage(feltOverlay(256), 0, 0); }   // つなぎ目の出ない繊維だけのタイル
+  const bgTex = new T.CanvasTexture(bgCv);
+  bgTex.wrapS = bgTex.wrapT = T.RepeatWrapping; bgTex.colorSpace = T.SRGBColorSpace; bgTex.anisotropy = 2;
+  for (const [kind, [topK, sideK]] of Object.entries(LANE_KINDS)) {
+    const mk = (spec, w, h, opts) => {
+      const t = new T.CanvasTexture(feltCanvas({ base: FELT[spec].base, stitch: FELT[spec].stitch, w, h, ...opts }));
+      t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
+      return new T.MeshLambertMaterial({ map: t, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: 0.32 });   // 少し自己発光させて、暗い背景でも縫い目がはっきり見える
+    };
+    K_felt[kind] = {
+      top: mk(topK, 256, 104, { border: true, inset: 9, seam: 'h', seed: 3 + kind.length }),
+      side: mk(sideK, 256, 80, { border: true, inset: 9, seam: null, seed: 21 + kind.length }),
+    };
+  }
+  mats.feltTop = K_felt.girder.top; mats.feltSide = K_felt.girder.side;
+  { // 危険物（ハンマーの頭）用の赤いフェルト
+    const t = new T.CanvasTexture(feltCanvas({ base: '#c8452e', stitch: '#f7eed9', w: 256, h: 256, border: true, inset: 14, seed: 77 }));
+    t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
+    mats.feltHazard = new T.MeshLambertMaterial({ map: t });
+  }
+  for (const k of Object.keys(MATERIALS)) delete MATERIALS[k];
+  Object.assign(MATERIALS, mats);
+  K = { THREE: T, G, tex, mat: mats, bgTex };
+  return K;
+}
+
+// 頂点カラー付きジオメトリをまとめるビルダー
+function builder(T) {
+  const list = [];
+  const m = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(), s = new T.Vector3(), p = new T.Vector3();
+  const col = new T.Color();
+  let frame = null;
+  const api = {
+    frame(mat) { frame = mat; return api; },
+    add(geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+      const g = geo.index ? geo.toNonIndexed() : geo.clone();
+      m.compose(p.set(x, y, z), q.setFromEuler(e.set(rx, ry, rz)), s.set(sx, sy, sz));
+      if (frame) m.premultiply(frame);
+      g.applyMatrix4(m);
+      col.set(color);
+      const n = g.attributes.position.count, c = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { c[i * 3] = col.r; c[i * 3 + 1] = col.g; c[i * 3 + 2] = col.b; }
+      g.setAttribute('color', new T.BufferAttribute(c, 3));
+      list.push(g);
+      return api;
+    },
+    // (x1,y1)→(x2,y2) の角材（太さ t、奥行き d）
+    beam(x1, y1, x2, y2, z, t, d, color) {
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      return api.add(K.G.box, color, (x1 + x2) / 2, (y1 + y2) / 2, z, 0, 0, Math.atan2(y2 - y1, x2 - x1), len, t, d);
+    },
+    // z 向きの円柱（円盤）
+    disc(geo, color, x, y, z, r, len) { return api.add(geo, color, x, y, z, Math.PI / 2, 0, 0, r, len, r); },
+    build() {
+      let n = 0;
+      for (const g of list) n += g.attributes.position.count;
+      const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), colr = new Float32Array(n * 3);
+      let o = 0;
+      for (const g of list) {
+        pos.set(g.attributes.position.array, o); nor.set(g.attributes.normal.array, o); colr.set(g.attributes.color.array, o);
+        o += g.attributes.position.count * 3;
+        g.dispose();
+      }
+      const out = new T.BufferGeometry();
+      out.setAttribute('position', new T.BufferAttribute(pos, 3));
+      out.setAttribute('normal', new T.BufferAttribute(nor, 3));
+      out.setAttribute('color', new T.BufferAttribute(colr, 3));
+      out.computeBoundingSphere();
+      list.length = 0;
+      return out;
+    },
+    mesh(material) { const me = new T.Mesh(api.build(), material || K.mat.vc); return me; },
+  };
+  return api;
+}
+
+// ---------------- 形のジェネレーター ----------------
+function gearGeo(T, rOut, rRoot, teeth, hole, depth, spokes = 0) {
+  const s = new T.Shape();
+  const step = (Math.PI * 2) / teeth;
+  for (let i = 0; i < teeth; i++) {
+    const a = i * step;
+    const pts = [[rRoot, a], [rOut, a + step * 0.16], [rOut, a + step * 0.42], [rRoot, a + step * 0.58]];
+    pts.forEach(([r, ang], j) => {
+      const x = r * Math.cos(ang), y = r * Math.sin(ang);
+      if (i === 0 && j === 0) s.moveTo(x, y); else s.lineTo(x, y);
+    });
+  }
+  s.closePath();
+  if (hole > 0) { const h = new T.Path(); h.absarc(0, 0, hole * rOut, 0, Math.PI * 2, true); s.holes.push(h); }
+  if (spokes > 0) {
+    const ri = rOut * 0.3, ro = rRoot * 0.78, gap = 0.22;
+    for (let k = 0; k < spokes; k++) {
+      const a1 = (k / spokes) * Math.PI * 2 + gap, a2 = ((k + 1) / spokes) * Math.PI * 2 - gap;
+      const h = new T.Path();
+      h.moveTo(Math.cos(a1) * ro, Math.sin(a1) * ro);
+      h.absarc(0, 0, ro, a1, a2, false);
+      h.lineTo(Math.cos(a2) * ri, Math.sin(a2) * ri);
+      h.absarc(0, 0, ri, a2, a1, true);
+      s.holes.push(h);
+    }
+  }
+  const g = new T.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 5 });
+  g.translate(0, 0, -depth / 2);
+  g.deleteAttribute('uv');
+  return g;
+}
+function spikeGeo(T, rOut, rIn, n, hole) {
+  const s = new T.Shape();
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2, b = a + Math.PI / n;
+    const p1 = [Math.cos(a - Math.PI / n * 0.55) * rIn, Math.sin(a - Math.PI / n * 0.55) * rIn];
+    if (i === 0) s.moveTo(...p1); else s.lineTo(...p1);
+    s.lineTo(Math.cos(a) * rOut, Math.sin(a) * rOut);
+    s.lineTo(Math.cos(a + Math.PI / n * 0.55) * rIn, Math.sin(a + Math.PI / n * 0.55) * rIn);
+    s.lineTo(Math.cos(b) * rIn * 0.96, Math.sin(b) * rIn * 0.96);
+  }
+  s.closePath();
+  const h = new T.Path(); h.absarc(0, 0, hole, 0, Math.PI * 2, true); s.holes.push(h);
+  const g = new T.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: 4 });
+  g.translate(0, 0, -0.5);
+  g.deleteAttribute('uv');
+  return g;
+}
+function springGeo(T) {
+  class Helix extends T.Curve {
+    getPoint(t, out = new T.Vector3()) { const a = t * Math.PI * 2 * 5; return out.set(Math.cos(a) * 0.5, t, Math.sin(a) * 0.5); }
+  }
+  const g = new T.TubeGeometry(new Helix(), 70, 0.06, 5, false);
+  g.deleteAttribute('uv');
+  return g; // 半径0.5・高さ1。scale で大きさを合わせる
+}
+
+// ---------------- canvas テクスチャ（すべて 512px 以下） ----------------
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+function toTex(T, c, { repeat = false, srgb = true } = {}) {
+  const t = new T.CanvasTexture(c);
+  if (srgb) t.colorSpace = T.SRGBColorSpace;
+  if (repeat) { t.wrapS = t.wrapT = T.RepeatWrapping; }
+  t.anisotropy = 4;
+  return t;
+}
+function haloTexture(T) {
+  const [c, g] = canvas(64, 64);
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.35)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return toTex(T, c);
+}
+function dotTexture(T) {
+  const [c, g] = canvas(32, 32);
+  const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  return toTex(T, c);
+}
+function beltTexture(T) {
+  // 1タイル = 0.5m。矢印は +u（x1→x2）向き
+  const [c, g] = canvas(128, 64);
+  g.fillStyle = '#4a3326'; g.fillRect(0, 0, 128, 64);
+  g.fillStyle = '#5a3f2e';
+  for (let x = 0; x < 128; x += 16) g.fillRect(x, 0, 8, 64);
+  g.fillStyle = '#f7eed9';
+  g.beginPath(); g.moveTo(40, 14); g.lineTo(80, 32); g.lineTo(40, 50); g.lineTo(52, 32); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(0, 0, 128, 4); g.fillRect(0, 60, 128, 4);
+  return toTex(T, c, { repeat: true });
+}
+function blueprintTexture(T) {
+  // 設計図の壁。1タイル = 12m。白線は控えめにして台車と仕掛けが目立つようにする
+  const S = 512, [c, g] = canvas(S, S);
+  g.fillStyle = '#1b4650'; g.fillRect(0, 0, S, S);
+  // 紙のむら
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 70; i++) {
+    const x = rnd() * S, y = rnd() * S, r = 20 + rnd() * 70;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(${rnd() < 0.5 ? '10,30,36' : '40,90,98'},0.18)`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  g.strokeStyle = 'rgba(220,245,240,0.06)'; g.lineWidth = 1;
+  for (let i = 0; i <= S; i += 16) { g.beginPath(); g.moveTo(i + 0.5, 0); g.lineTo(i + 0.5, S); g.stroke(); g.beginPath(); g.moveTo(0, i + 0.5); g.lineTo(S, i + 0.5); g.stroke(); }
+  g.strokeStyle = 'rgba(220,245,240,0.12)';
+  for (let i = 0; i <= S; i += 128) { g.beginPath(); g.moveTo(i + 0.5, 0); g.lineTo(i + 0.5, S); g.stroke(); g.beginPath(); g.moveTo(0, i + 0.5); g.lineTo(S, i + 0.5); g.stroke(); }
+  g.strokeStyle = 'rgba(235,250,245,0.28)'; g.lineWidth = 1.5;
+  const gear = (cx, cy, r, n) => {
+    g.beginPath();
+    for (let i = 0; i <= n * 4; i++) {
+      const a = (i / (n * 4)) * Math.PI * 2, rr = (i % 4 < 2) ? r : r * 0.86;
+      const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.stroke();
+    g.beginPath(); g.arc(cx, cy, r * 0.25, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.moveTo(cx - r * 1.2, cy); g.lineTo(cx + r * 1.2, cy); g.moveTo(cx, cy - r * 1.2); g.lineTo(cx, cy + r * 1.2);
+    g.setLineDash([6, 4]); g.stroke(); g.setLineDash([]);
+  };
+  gear(120, 140, 70, 14); gear(214, 196, 36, 9); gear(380, 360, 90, 18); gear(110, 400, 44, 10);
+  // 寸法線と文字のような線
+  g.lineWidth = 1;
+  const dim = (x1, y1, x2, y2) => {
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    for (const [x, y] of [[x1, y1], [x2, y2]]) { g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.stroke(); }
+  };
+  dim(40, 250, 200, 250); dim(290, 250, 290, 480); dim(300, 60, 480, 60);
+  g.fillStyle = 'rgba(235,250,245,0.22)';
+  for (let k = 0; k < 6; k++) for (let j = 0; j < 9; j++) g.fillRect(300 + j * 20, 90 + k * 14, 12 + ((j * 7 + k * 3) % 5) * 2, 3);
+  g.beginPath(); g.arc(380, 360, 140, -0.4, 0.9); g.stroke();
+  return toTex(T, c, { repeat: true });
+}
+function skyTexture(T) {
+  // 窓の外の夜空（カメラに付いて動く＝とても遠くに見える）。月は中央上
+  const [c, g] = canvas(512, 256);
+  const gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, '#0a1630'); gr.addColorStop(0.6, '#163a58'); gr.addColorStop(1, '#2a5a6a');
+  g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
+  let seed = 3; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 160; i++) {
+    g.fillStyle = `rgba(255,250,230,${0.3 + rnd() * 0.7})`;
+    const s = rnd() < 0.9 ? 1 : 2; g.fillRect(rnd() * 512, rnd() * 200, s, s);
+  }
+  const mx = 300, my = 70;
+  const mg = g.createRadialGradient(mx, my, 10, mx, my, 70);
+  mg.addColorStop(0, 'rgba(255,236,190,0.5)'); mg.addColorStop(1, 'rgba(255,236,190,0)');
+  g.fillStyle = mg; g.fillRect(mx - 70, my - 70, 140, 140);
+  g.fillStyle = '#fff1cc'; g.beginPath(); g.arc(mx, my, 24, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(200,180,140,0.45)';
+  for (const [dx, dy, r] of [[-8, -5, 5], [6, 8, 4], [9, -9, 3], [-4, 11, 2.5]]) { g.beginPath(); g.arc(mx + dx, my + dy, r, 0, Math.PI * 2); g.fill(); }
+  return toTex(T, c);
+}
+function badgeTexture(T, letter, color) {
+  const [c, g] = canvas(64, 64);
+  g.fillStyle = '#5a3a1c'; g.beginPath(); g.arc(32, 32, 31, 0, Math.PI * 2); g.fill();
+  g.fillStyle = C.brassLight; g.beginPath(); g.arc(32, 32, 28, 0, Math.PI * 2); g.fill();
+  g.fillStyle = color; g.beginPath(); g.arc(32, 32, 23, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fff8e6'; g.font = 'bold 34px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(letter, 32, 34);
+  return toTex(T, c);
+}
+function textTexture(T, text, w = 512, h = 256) {
+  const [c, g] = canvas(w, h);
+  g.drawImage(feltCanvas({ base: FELT.cream.base, stitch: FELT.cream.stitch, w, h, border: true, inset: 16, seed: 9 }), 0, 0);   // 縫い目つきのクリーム色フェルト
+  g.fillStyle = '#3a2414'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const lines = String(text).split('\n');
+  const size = lines.length > 2 ? 40 : 48;
+  g.font = `bold ${size}px "Hiragino Maru Gothic ProN", "Yu Gothic", system-ui, sans-serif`;
+  lines.forEach((ln, i) => g.fillText(ln, w / 2, h / 2 + (i - (lines.length - 1) / 2) * size * 1.25, w - 40));
+  return toTex(T, c);
+}
+
+const damp = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
+
+// =====================================================================
+// フェルトのレーン（足場）。上面が y=0、x 方向に長さ L、奥行き 0.6、厚み 0.3（下側）。
+// 断面は角を丸めた詰め物の形。上面（地の色＋中央と縁の縫い目）と側面（別の色＋へりの縫い目）の2メッシュ。
+// 縫い目・繊維は canvas のテクスチャ（1.6m ごとに繰り返し＝縫い合わせたパネルのつなぎ目に見える）。
+// =====================================================================
+const LANE_KINDS = {   // [上面, 側面]（色は ui/felt.js の FELT と同じ）
+  girder: ['rust', 'mustard'],     // ふつうの足場：上面（走る面）はさび色、正面は辛子色
+  lift: ['mustard', 'cream'],      // 動く足場（リフト）：クリーム色の正面で見分ける
+  seesaw: ['cream', 'rust'],       // シーソー
+  crumble: ['brown', 'rust'],      // 崩れる足場（古い茶色のフェルト）
+  launcher: ['mustard', 'rust'],   // バネ板
+  belt: ['brown', 'brown'],        // ベルトコンベアの本体
+  gate: ['rust', 'rust'],          // 門
+};
+let K_felt = {};
+const LANE = { H: 0.42, ZF: 0.3, ZB: -0.3, R: 0.1, N: 4, TILE_U: 1.6 };   // 見た目の厚みは 0.42（当たり判定の厚み 0.3 より下に少し出す）
+let _laneProf = null;
+function laneProfiles() {
+  if (_laneProf) return _laneProf;
+  const { H, ZF, ZB, R, N } = LANE;
+  const top = [[ZB, 0], [ZF - R, 0]];
+  for (let i = 1; i <= N; i++) { const a = (Math.PI / 2) * (1 - i / N); top.push([ZF - R + Math.cos(a) * R, -R + Math.sin(a) * R]); }
+  const side = [[ZF, -R], [ZF, -(H - R)]];
+  for (let i = 1; i <= N; i++) { const a = -(Math.PI / 2) * (i / N); side.push([ZF - R + Math.cos(a) * R, -(H - R) + Math.sin(a) * R]); }
+  const outline = [...top, ...side.slice(0), [ZB, -H]];
+  _laneProf = { top, side, outline };
+  return _laneProf;
+}
+function profGeo(T, pts, L) {
+  const n = pts.length, pos = [], nor = [], uv = [], idx = [];
+  const s = [0];
+  for (let i = 1; i < n; i++) s.push(s[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const tot = s[n - 1];
+  const segN = [];
+  for (let i = 0; i < n - 1; i++) { const tz = pts[i + 1][0] - pts[i][0], ty = pts[i + 1][1] - pts[i][1], l = Math.hypot(tz, ty) || 1; segN.push([-ty / l, tz / l]); }  // [ny, nz] ← (z,y) の接線を90度回す
+  for (let i = 0; i < n; i++) {
+    const a = segN[Math.max(0, i - 1)], b = segN[Math.min(n - 2, i)];
+    let ny = a[0] + b[0], nz = a[1] + b[1]; const l = Math.hypot(ny, nz) || 1; ny /= l; nz /= l;
+    for (const x of [0, L]) { pos.push(x, pts[i][1], pts[i][0]); nor.push(0, ny, nz); uv.push(x / LANE.TILE_U, s[i] / tot); }
+  }
+  for (let i = 0; i < n - 1; i++) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; idx.push(a, c, b, b, c, d); }
+  return { pos, nor, uv, idx };
+}
+function capGeo(T, outline, L) {
+  const pos = [], nor = [], uv = [], idx = [];
+  const n = outline.length;
+  for (const [x, nx] of [[0, -1], [L, 1]]) {
+    const base = pos.length / 3;
+    for (const [z, y] of outline) { pos.push(x, y, z); nor.push(nx, 0, 0); uv.push(0.03, 0.5); }
+    for (let i = 1; i < n - 1; i++) { if (nx < 0) idx.push(base, base + i, base + i + 1); else idx.push(base, base + i + 1, base + i); }
+  }
+  return { pos, nor, uv, idx };
+}
+function toGeo(T, parts) {
+  let off = 0; const pos = [], nor = [], uv = [], idx = [];
+  for (const p of parts) { pos.push(...p.pos); nor.push(...p.nor); uv.push(...p.uv); for (const i of p.idx) idx.push(i + off); off += p.pos.length / 3; }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+const _laneCache = new Map();
+function laneGeos(T, L) {
+  const key = L.toFixed(2);
+  if (_laneCache.has(key)) return _laneCache.get(key);
+  const P = laneProfiles();
+  const r = { top: toGeo(T, [profGeo(T, P.top, L)]), side: toGeo(T, [profGeo(T, P.side, L), capGeo(T, P.outline, L)]) };
+  _laneCache.set(key, r);
+  return r;
+}
+// 箱（UV をメートル単位にして、フェルトの縫い目が箱の大きさに関係なく同じ間隔で出る）
+function feltBoxGeo(T, w, h, d) {
+  const g = new T.BoxGeometry(w, h, d), p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i));
+    let a, b;
+    if (ax > 0.5) { a = p.getZ(i); b = p.getY(i); } else if (ay > 0.5) { a = p.getX(i); b = p.getZ(i); } else { a = p.getX(i); b = p.getY(i); }
+    uv.setXY(i, a / LANE.TILE_U + 0.5, b / 0.5 + 0.5);
+  }
+  return g;
+}
+// 1枚のレーン（Group：上面メッシュ＋側面メッシュ）。ローカル原点＝左端の上面
+function laneGroup(T, kind, L) {
+  const geos = laneGeos(T, L), m = K_felt[kind] || K_felt.girder;
+  const g = new T.Group();
+  g.add(new T.Mesh(geos.top, m.top), new T.Mesh(geos.side, m.side));
+  return g;
+}
+// 複数の線分を1つにまとめる（2ドローコール）。frames: [{m: Matrix4, L}]
+function laneBatch(T, kind, frames) {
+  const tops = [], sides = [];
+  const v = new T.Vector3(), nm = new T.Matrix3();
+  for (const f of frames) {
+    const geos = laneGeos(T, f.L);
+    for (const [src, out] of [[geos.top, tops], [geos.side, sides]]) {
+      const g = src.clone().applyMatrix4(f.m);
+      out.push(g);
+    }
+  }
+  const merge = (list) => {
+    let n = 0, ni = 0; for (const g of list) { n += g.attributes.position.count; ni += g.index.count; }
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2), idx = new Uint32Array(ni);
+    let o = 0, oi = 0;
+    for (const g of list) {
+      pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); uv.set(g.attributes.uv.array, o * 2);
+      for (let i = 0; i < g.index.count; i++) idx[oi + i] = g.index.array[i] + o;
+      o += g.attributes.position.count; oi += g.index.count; g.dispose();
+    }
+    const out = new T.BufferGeometry();
+    out.setAttribute('position', new T.BufferAttribute(pos, 3)); out.setAttribute('normal', new T.BufferAttribute(nor, 3)); out.setAttribute('uv', new T.BufferAttribute(uv, 2));
+    out.setIndex(new T.BufferAttribute(idx, 1)); out.computeBoundingSphere();
+    return out;
+  };
+  const m = K_felt[kind] || K_felt.girder, grp = new T.Group();
+  if (tops.length) grp.add(new T.Mesh(merge(tops), m.top), new T.Mesh(merge(sides), m.side));
+  return grp;
+}
+
+// =====================================================================
+// トラス足場（上面が y=0、u 方向に長さ L、厚み0.3は下側、奥行き0.6）
+// =====================================================================
+function addTruss(b, L, o = {}) {
+  const { G } = K;
+  const top = o.top || C.brass, web = o.web || C.copper, deck = o.deck || C.brassDark;
+  const zs = 0.26, by = -0.27;
+  for (const z of [-zs, zs]) b.add(G.box, top, L / 2, -0.055, z, 0, 0, 0, L, 0.11, 0.09);
+  b.add(G.box, deck, L / 2, -0.04, 0, 0, 0, 0, L, 0.06, 0.44);
+  if (L > 0.35) for (const z of [-zs, zs]) b.add(G.box, web, L / 2, by, z, 0, 0, 0, L - 0.2, 0.07, 0.07);
+  const n = Math.max(1, Math.round(L / 0.6)), bay = L / n;
+  for (let i = 0; i < n; i++) {
+    const xa = i * bay, xb = (i + 0.5) * bay, xc = (i + 1) * bay;
+    if (L > 0.35) for (const z of [-zs, zs]) {
+      b.beam(xa + 0.05, -0.1, xb, by, z, 0.05, 0.05, web);
+      b.beam(xb, by, xc - 0.05, -0.1, z, 0.05, 0.05, web);
+    }
+    if (o.rivets !== false) b.disc(G.cyl6, C.brassLight, xa + bay * 0.5, -0.055, zs + 0.05, 0.03, 0.02);
+    if (i % 2 === 0 && L > 0.35) b.add(G.box, C.ironDark, xb, by, 0, 0, 0, 0, 0.05, 0.05, zs * 2);
+  }
+  if (o.ends !== false) {
+    for (const x of [0, L]) {
+      b.add(G.endGear, C.copper, x, -0.15, zs + 0.07);
+      b.disc(G.cyl12, C.brassLight, x, -0.15, zs + 0.11, 0.07, 0.04);
+    }
+  }
+}
+function segFrame(T, x1, y1, x2, y2) {
+  // 上面が上（または右向き）になるように、左→右の向きにそろえる
+  if (x2 < x1 || (x2 === x1 && y2 < y1)) [x1, y1, x2, y2] = [x2, y2, x1, y1];
+  const L = Math.hypot(x2 - x1, y2 - y1), a = Math.atan2(y2 - y1, x2 - x1);
+  const m = new T.Matrix4().makeRotationZ(a).setPosition(x1, y1, 0);
+  return { m, L, a, x1, y1 };
+}
+function addBadge(group, key, x, y, z, size = 0.42) {
+  const T = K.THREE;
+  const me = new T.Mesh(K.G.plane, key === 'B' ? K.mat.badgeB : K.mat.badgeA);
+  me.scale.set(size, size, 1); me.position.set(x, y, z);
+  group.add(me);
+  return me;
+}
+
+// girder を全部まとめて1メッシュ（1ドローコール）にする。createPart の girder と見た目は同じ
+export function createGirderBatch(THREE, parts) {
+  initModels(THREE);
+  const frames = [];
+  for (const p of parts) {
+    if (p.type !== 'girder') continue;
+    if (p.x1 === p.x2) { // 縦の壁も同じフェルトの柱として横向きの帯で描く（見た目は壁）
+      const lo = Math.min(p.y1, p.y2), hi = Math.max(p.y1, p.y2);
+      const m = new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(p.x1 + 0.15, lo, 0);
+      frames.push({ m, L: hi - lo });
+      continue;
+    }
+    const f = segFrame(THREE, p.x1, p.y1, p.x2, p.y2);
+    frames.push({ m: f.m, L: f.L });
+  }
+  const g = laneBatch(THREE, 'girder', frames);
+  g.name = 'Girders';
+  return { object: g };
+}
+
+// =====================================================================
+// 台車「コロ車」＋ロボ「ネジまる」
+// 原点 = 車体中心。+X 進行右、手前 +Z。wheelL/wheelR の position が車輪の中心（game が rotation.z を書く）
+// =====================================================================
+export function createCart(THREE, opts = {}) {
+  const T = THREE; initModels(T);
+  const { G, mat } = K;
+  const root = new T.Group(); root.name = 'KoroCart';
+
+  // --- 荷台 ---
+  let b = builder(T);
+  b.add(G.box, C.wood, 0, 0.015, 0, 0, 0, 0, 1.3, 0.11, 0.6);
+  for (const z of [-0.15, 0, 0.15]) b.add(G.box, C.woodDark, 0, 0.071, z, 0, 0, 0, 1.28, 0.012, 0.014);
+  for (const z of [-0.315, 0.315]) b.add(G.box, C.brass, 0, 0.0, z, 0, 0, 0, 1.36, 0.08, 0.05);
+  for (const x of [-0.68, 0.68]) b.add(G.box, C.copper, x, 0.0, 0, 0, 0, 0, 0.07, 0.13, 0.7);
+  for (const x of [-0.6, -0.2, 0.2, 0.6]) b.disc(G.cyl6, C.brassLight, x, 0.0, 0.345, 0.028, 0.02);
+  for (const x of [-0.55, 0.55]) b.add(G.box, C.iron, x, -0.08, 0, 0, 0, 0, 0.12, 0.1, 0.62);
+  b.add(G.box, C.ironDark, 0, -0.07, 0, 0, 0, 0, 0.9, 0.05, 0.08);
+  // 前のランプ台
+  b.disc(G.cyl12, C.brass, 0.74, 0.1, 0.2, 0.075, 0.1);
+  b.add(G.box, C.brassDark, 0.71, 0.04, 0.2, 0, 0, 0, 0.05, 0.1, 0.05);
+  const bed = b.mesh(); bed.name = 'bed'; root.add(bed);
+  const lamp = new T.Mesh(G.cyl12, mat.lamp);
+  lamp.scale.set(0.055, 0.02, 0.055); lamp.rotation.z = Math.PI / 2; lamp.position.set(0.79, 0.1, 0.2);
+  root.add(lamp);
+
+  // --- 手すり（ネジまるがつかまる棒） ---
+  b = builder(T);
+  for (const x of [-0.34, 0.34]) b.add(G.cyl8, C.brass, x, 0.27, 0.22, 0, 0, 0, 0.028, 0.42, 0.028);
+  b.add(G.cyl8, C.brass, 0, 0.48, 0.22, 0, 0, Math.PI / 2, 0.03, 0.74, 0.03);
+  for (const x of [-0.24, 0.24]) b.add(G.cyl8, C.copper, x, 0.48, 0.22, 0, 0, Math.PI / 2, 0.042, 0.14, 0.042);
+  for (const x of [-0.34, 0.34]) b.add(G.sph, C.brassLight, x, 0.48, 0.22, 0, 0, 0, 0.045, 0.045, 0.045);
+  const handle = b.mesh(); handle.name = 'handle'; root.add(handle);
+
+  // --- 車輪（奥と手前の2枚を車軸でつないだ1組 × 2） ---
+  b = builder(T);
+  b.add(G.cyl8, C.ironDark, 0, 0, 0, Math.PI / 2, 0, 0, 0.04, 0.8, 0.04);
+  for (const z of [-0.37, 0.37]) {
+    b.add(new T.TorusGeometry(0.27, 0.05, 6, 20), C.rubber, 0, 0, z);
+    b.add(new T.TorusGeometry(0.215, 0.025, 5, 20), C.brass, 0, 0, z);
+    for (let k = 0; k < 3; k++) b.add(G.box, C.brass, 0, 0, z, 0, 0, (k * Math.PI) / 3, 0.43, 0.035, 0.03);
+    b.disc(G.cyl12, C.brassLight, 0, 0, z, 0.065, 0.08);
+    b.disc(G.cyl6, C.copper, 0, 0, z + Math.sign(z) * 0.05, 0.035, 0.04);
+  }
+  const wheelGeo = b.build();
+  const mkWheel = (x, name) => {
+    const g = new T.Group(); g.name = name; g.position.set(x, CART_DIMS.wheelY, 0);
+    g.add(new T.Mesh(wheelGeo, mat.vc)); root.add(g); return g;
+  };
+  const wheelL = mkWheel(-CART_DIMS.wheelBase / 2, 'wheelL');
+  const wheelR = mkWheel(CART_DIMS.wheelBase / 2, 'wheelR');
+
+  // --- ネジまる ---
+  const rider = new T.Group(); rider.name = 'Nejimaru';
+  rider.position.set(0, CART_DIMS.bedTop, -0.06);
+  root.add(rider);
+  const R = buildNejimaru(T);
+  rider.add(R.root);
+
+  // GLB 差し替え（Blender＋Mixamo で作った nejimaru.glb を GLTFLoader で読んだもの）
+  let glb = null;
+  if (opts.riderGLTF) glb = attachRiderGLB(T, rider, R, opts.riderGLTF);
+
+  // --- 壊れた時に飛ぶネジ（ふだんは非表示） ---
+  const screws = [];
+  b = builder(T);
+  b.add(G.cyl6, C.brassLight, 0, 0.03, 0, 0, 0, 0, 0.06, 0.04, 0.06);
+  b.add(G.cyl6, C.brass, 0, -0.04, 0, 0, 0, 0, 0.025, 0.11, 0.025);
+  const screwGeo = b.build();
+  for (let i = 0; i < 6; i++) { const s = new T.Mesh(screwGeo, mat.vc); s.visible = false; root.add(s); screws.push(s); }
+
+  const pieces = [bed, lamp, handle, wheelL, wheelR, R.legs, R.torso, R.head, R.armL, R.armR, R.key];
+  const saved = pieces.map((p) => ({ p, parent: p.parent, pos: p.position.clone(), quat: p.quaternion.clone() }));
+  let broken = false, bt = 0;
+  const debris = [];
+  const gLocal = new T.Vector3(), qInv = new T.Quaternion();
+
+  let time = 0, lean = 0, blinkT = 2.5, cheerT = 0;
+  const st = { tilt: 0, speed: 0, airborne: false, state: 'idle' };
+
+  function update(dt, s = st) {
+    time += dt;
+    if (broken) {
+      bt += dt;
+      qInv.copy(root.quaternion).invert();
+      gLocal.set(0, -12, 0).applyQuaternion(qInv);
+      for (const d of debris) {
+        d.v.addScaledVector(gLocal, dt);
+        d.o.position.addScaledVector(d.v, dt);
+        d.o.rotation.x += d.w.x * dt; d.o.rotation.y += d.w.y * dt; d.o.rotation.z += d.w.z * dt;
+      }
+      return;
+    }
+    const state = s.state || 'idle', tilt = s.tilt || 0, sp = s.speed || 0;
+    // 傾きと逆に体を倒してバランスを取る
+    const leanT = state === 'panic' ? Math.sin(time * 22) * 0.12 : -tilt * 0.22 - Math.max(-0.3, Math.min(0.3, sp * 0.02));
+    lean = damp(lean, leanT, 8, dt);
+    rider.rotation.z = lean;
+    // 背中のゼンマイ：速いほど速く回る
+    R.key.rotation.z -= dt * (1.2 + Math.abs(sp) * 1.6 + (state === 'cheer' ? 6 : 0));
+
+    if (glb) { glb.update(dt, state, tilt); return; }
+
+    const P = R;
+    let hipY = 0.2, headRX = 0, headRZ = 0, headRY = 0.35, armX = -1.35, armZ = 0.12, eyeS = 1, eyeY = 1, bulb = C.lamp;
+    if (state === 'idle') {
+      hipY += Math.sin(time * 2.6) * 0.008; headRZ = Math.sin(time * 1.1) * 0.06; headRY = 0.35 + Math.sin(time * 0.7) * 0.15;
+    } else if (state === 'roll') {
+      hipY += Math.abs(Math.sin(time * (6 + Math.abs(sp) * 2))) * 0.012; headRY = 0.35 * Math.sign(sp || 1) + 0.1;
+    } else if (state === 'air') {
+      hipY += 0.03; armX = -1.9; armZ = 0.5; eyeS = 1.3; headRX = -0.15; bulb = '#fff2b0';
+    } else if (state === 'cheer') {
+      cheerT += dt;
+      hipY += Math.abs(Math.sin(time * 9)) * 0.07; armX = -0.2; armZ = 2.6 + Math.sin(time * 9) * 0.25; eyeY = 0.3; headRY = 0;
+      bulb = (Math.floor(time * 6) % 2) ? C.gold : '#ffffff';
+    } else if (state === 'panic') {
+      headRZ = Math.sin(time * 30) * 0.12; headRY = Math.sin(time * 7) * 0.5; armX = -2.4 + Math.sin(time * 25) * 0.6;
+      armZ = 0.9 + Math.sin(time * 19) * 0.4; eyeS = 1.5; bulb = (Math.floor(time * 10) % 2) ? C.danger : '#ffd0c0';
+    }
+    // まばたき
+    blinkT -= dt;
+    if (blinkT < 0) { if (blinkT < -0.12) blinkT = 2 + Math.random() * 3; else if (state !== 'cheer') eyeY = 0.12; }
+    P.hips.position.y = damp(P.hips.position.y, hipY, 14, dt);
+    P.head.rotation.x = damp(P.head.rotation.x, headRX, 10, dt);
+    P.head.rotation.y = damp(P.head.rotation.y, headRY, 6, dt);
+    P.head.rotation.z = damp(P.head.rotation.z, headRZ, 10, dt);
+    P.armL.rotation.x = damp(P.armL.rotation.x, armX, 12, dt); P.armR.rotation.x = P.armL.rotation.x;
+    P.armL.rotation.z = damp(P.armL.rotation.z, -armZ, 12, dt); P.armR.rotation.z = -P.armL.rotation.z;
+    for (const e of P.eyes) { e.scale.x = damp(e.scale.x, eyeS, 16, dt); e.scale.y = damp(e.scale.y, eyeS * eyeY, 22, dt); }
+    P.bulb.material.color.set(bulb);
+    P.antenna.rotation.z = Math.sin(time * 5) * 0.06 - lean * 0.6 - (s.airborne ? 0.2 : 0);
+  }
+
+  function breakApart() {
+    if (broken) return;
+    broken = true; bt = 0; debris.length = 0;
+    root.updateMatrixWorld(true);
+    for (const p of pieces) {
+      root.attach(p);
+      const dir = Math.sign(p.position.x || (Math.random() - 0.5));
+      debris.push({
+        o: p,
+        v: new T.Vector3(dir * (1.2 + Math.random() * 2.6), 3 + Math.random() * 3.5, (Math.random() - 0.3) * 2.5),
+        w: new T.Vector3((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 14),
+      });
+    }
+    for (const sc of screws) {
+      sc.visible = true; sc.position.set((Math.random() - 0.5) * 0.6, 0.2, (Math.random() - 0.5) * 0.3);
+      debris.push({ o: sc, v: new T.Vector3((Math.random() - 0.5) * 6, 4 + Math.random() * 4, (Math.random() - 0.2) * 3), w: new T.Vector3(9, 7, 11) });
+    }
+  }
+  function reset() {
+    broken = false; debris.length = 0;
+    for (const s of saved) { s.parent.add(s.p); s.p.position.copy(s.pos); s.p.quaternion.copy(s.quat); }
+    for (const sc of screws) sc.visible = false;
+    lean = 0; cheerT = 0;
+  }
+
+  return { object: root, wheelL, wheelR, rider, update, breakApart, reset, get broken() { return broken; } };
+}
+
+// ネジまる本体（立ち姿。足元 y=0、正面 +Z、身長 約1.05）
+function buildNejimaru(T) {
+  const { G, mat } = K;
+  const root = new T.Group();
+  // 脚（荷台に立つ）
+  let b = builder(T);
+  for (const x of [-0.085, 0.085]) {
+    b.add(G.cyl8, C.iron, x, 0.11, 0, 0, 0, 0, 0.045, 0.2, 0.045);
+    b.add(G.sph, C.brass, x, 0.2, 0, 0, 0, 0, 0.055, 0.055, 0.055);
+    b.add(G.box, C.brass, x, 0.03, 0.03, 0, 0, 0, 0.11, 0.06, 0.18);
+    b.add(G.box, C.copper, x, 0.005, 0.03, 0, 0, 0, 0.12, 0.015, 0.19);
+  }
+  const legs = b.mesh(); legs.name = 'legs'; root.add(legs);
+
+  const hips = new T.Group(); hips.position.y = 0.2; root.add(hips);
+  // 胴：青緑の缶。真鍮のベルトと胸のメーター
+  b = builder(T);
+  b.add(new T.CylinderGeometry(0.15, 0.175, 0.32, 16), C.paint, 0, 0.16, 0);
+  b.add(new T.SphereGeometry(0.175, 16, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), C.paintDark, 0, 0.0, 0);
+  b.add(new T.TorusGeometry(0.172, 0.022, 5, 18), C.brass, 0, 0.03, 0, Math.PI / 2, 0, 0);
+  b.add(new T.TorusGeometry(0.152, 0.018, 5, 18), C.brass, 0, 0.31, 0, Math.PI / 2, 0, 0);
+  b.disc(G.cyl16, C.cream, 0, 0.17, 0.155, 0.075, 0.03);
+  b.add(new T.TorusGeometry(0.075, 0.012, 4, 16), C.brassDark, 0, 0.17, 0.17);
+  b.add(G.box, C.danger, 0.015, 0.19, 0.175, 0, 0, -0.7, 0.012, 0.06, 0.008);
+  for (const x of [-0.19, 0.19]) b.add(G.sph, C.brass, x, 0.27, 0, 0, 0, 0, 0.055, 0.055, 0.055);
+  b.add(G.cyl8, C.iron, 0, 0.35, 0, 0, 0, 0, 0.05, 0.07, 0.05);
+  // 背中のゼンマイ受け
+  b.disc(G.cyl12, C.copper, 0, 0.17, -0.16, 0.06, 0.04);
+  const torso = b.mesh(); torso.name = 'torso'; hips.add(torso);
+
+  // 腕（肩が支点、下向きに伸びる）
+  const mkArm = (x) => {
+    const g = new T.Group(); g.position.set(x, 0.27, 0);
+    const bb = builder(T);
+    bb.add(G.cyl8, C.brassDark, 0, -0.12, 0, 0, 0, 0, 0.032, 0.22, 0.032);
+    bb.add(G.sph, C.copper, 0, -0.26, 0, 0, 0, 0, 0.058, 0.058, 0.058);
+    g.add(bb.mesh()); hips.add(g); return g;
+  };
+  const armL = mkArm(-0.2), armR = mkArm(0.2);
+  armL.name = 'armL'; armR.name = 'armR';
+
+  // ゼンマイ（背中、z 軸まわりに回る）
+  const key = new T.Group(); key.name = 'key'; key.position.set(0, 0.17, -0.17); hips.add(key);
+  b = builder(T);
+  b.add(G.cyl8, C.brassDark, 0, 0, -0.06, Math.PI / 2, 0, 0, 0.025, 0.14, 0.025);
+  for (const x of [-0.1, 0.1]) {
+    b.disc(G.cyl16, C.brass, x, 0, -0.15, 0.085, 0.035);
+    b.disc(G.cyl12, C.brassDark, x, 0, -0.15, 0.035, 0.045);
+  }
+  b.add(G.box, C.brass, 0, 0, -0.15, 0, 0, 0, 0.14, 0.05, 0.035);
+  key.add(b.mesh());
+
+  // 頭：白いエナメルの丸頭に暗い顔パネル、液晶の目、アンテナ1本
+  const head = new T.Group(); head.name = 'head'; head.position.y = 0.37; hips.add(head);
+  b = builder(T);
+  b.add(G.sphHi, C.enamel, 0, 0.2, 0, 0, 0, 0, 0.22, 0.21, 0.21);
+  b.add(new T.SphereGeometry(0.224, 18, 10, Math.PI / 2 - 0.82, 1.64, Math.PI / 2 - 0.5, 0.92), C.face, 0, 0.2, 0, 0, Math.PI, 0);
+  b.add(new T.TorusGeometry(0.218, 0.016, 5, 24), C.brass, 0, 0.2, 0, Math.PI / 2, 0, 0);
+  for (const x of [-0.225, 0.225]) {
+    b.add(G.cyl12, C.copper, x, 0.2, 0, 0, 0, Math.PI / 2, 0.06, 0.05, 0.06);
+    b.add(G.cyl6, C.brassLight, x * 1.13, 0.2, 0, 0, 0, Math.PI / 2, 0.03, 0.03, 0.03);
+  }
+  const headMesh = b.mesh(); head.add(headMesh);
+  const eyes = [];
+  for (const x of [-0.07, 0.07]) {
+    const e = new T.Mesh(G.box, mat.lcd);
+    e.geometry = G.box; e.scale.set(0.05, 0.075, 0.02);
+    const eg = new T.Group(); eg.position.set(x, 0.215, 0.205); eg.add(e); head.add(eg);
+    eyes.push(eg);
+  }
+  const mouth = new T.Mesh(G.box, mat.lcd); mouth.scale.set(0.06, 0.012, 0.01); mouth.position.set(0, 0.13, 0.21); head.add(mouth);
+  const antenna = new T.Group(); antenna.position.set(0.04, 0.4, 0); head.add(antenna);
+  b = builder(T);
+  b.add(G.cyl6, C.ironDark, 0, 0.1, 0, 0, 0, 0, 0.012, 0.2, 0.012);
+  b.add(G.cyl8, C.brass, 0, 0.0, 0, 0, 0, 0, 0.035, 0.03, 0.035);
+  antenna.add(b.mesh());
+  const bulb = new T.Mesh(G.sph, new T.MeshBasicMaterial({ color: C.lamp }));
+  bulb.scale.setScalar(0.045); bulb.position.y = 0.22; antenna.add(bulb);
+  const bulbHalo = new T.Mesh(G.plane, K.mat.halo); bulbHalo.scale.setScalar(0.3); bulbHalo.position.y = 0.22; antenna.add(bulbHalo);
+
+  armL.rotation.x = armR.rotation.x = -1.35;
+  return { root, hips, legs, torso, head, armL, armR, key, eyes, bulb, antenna };
+}
+
+// Mixamo のアニメ（idle / lean_left / lean_right / cheer / panic）付き GLB を差し替える
+function attachRiderGLB(T, rider, R, gltf) {
+  R.root.visible = false;
+  const scene = gltf.scene;
+  rider.add(scene);
+  const mixer = new T.AnimationMixer(scene);
+  const act = {};
+  for (const clip of gltf.animations || []) { act[clip.name] = mixer.clipAction(clip); act[clip.name].play(); act[clip.name].setEffectiveWeight(0); }
+  const w = {};
+  return {
+    update(dt, state, tilt) {
+      const target = { idle: 0, lean_left: 0, lean_right: 0, cheer: 0, panic: 0 };
+      if (state === 'cheer') target.cheer = 1;
+      else if (state === 'panic') target.panic = 1;
+      else { const l = Math.min(1, Math.abs(tilt) * 1.2); target[tilt < 0 ? 'lean_right' : 'lean_left'] = l; target.idle = 1 - l; }
+      for (const k in target) {
+        if (!act[k]) continue;
+        w[k] = damp(w[k] || 0, target[k], 8, dt);
+        act[k].setEffectiveWeight(w[k]);
+      }
+      mixer.update(dt);
+    },
+  };
+}
+
+// =====================================================================
+// コースの部品
+// =====================================================================
+export function createPart(THREE, part) {
+  const T = THREE; initModels(T);
+  const f = BUILDERS[part.type];
+  if (!f) { const g = new T.Group(); g.name = part.type; return { object: g }; }
+  const r = f(T, part);
+  r.object.name = r.object.name || part.type;
+  r.object.userData.part = part;
+  return r;
+}
+
+const BUILDERS = {
+  girder(T, p) {
+    if (p.x1 === p.x2) {
+      const lo = Math.min(p.y1, p.y2), hi = Math.max(p.y1, p.y2);
+      const g = laneGroup(T, 'girder', hi - lo); g.rotation.z = Math.PI / 2; g.position.set(p.x1 + 0.15, lo, 0);
+      return { object: g };
+    }
+    const fr = segFrame(T, p.x1, p.y1, p.x2, p.y2);
+    const g = laneGroup(T, 'girder', fr.L); g.position.set(fr.x1, fr.y1, 0); g.rotation.z = fr.a;
+    return { object: g };
+  },
+
+  lift(T, p) {
+    const { G, mat } = K;
+    const g = new T.Group();
+    const dx = p.dx || 0, dy = p.dy || 0, dl = Math.hypot(dx, dy) || 1, ux = dx / dl, uy = dy / dl;
+    const cx = (p.x1 + p.x2) / 2, cy = (p.y1 + p.y2) / 2;
+    // 動く足場：クリーム色のフェルト（ふつうの足場と色で見分ける）。A のバッジ付き
+    const fr = segFrame(T, p.x1, p.y1, p.x2, p.y2);
+    let b;
+    const plat = new T.Group();
+    const lane = laneGroup(T, 'lift', fr.L); lane.position.set(fr.x1, fr.y1, 0); lane.rotation.z = fr.a;
+    plat.add(lane);
+    addBadge(plat, p.key || 'A', cx, cy - 0.15 + 0.0, 0.36, 0.34);
+    g.add(plat);
+    // ピストン（出発位置の手前0.7から足場の中心まで伸びる）
+    const ax = cx - ux * 0.9, ay = cy - uy * 0.9 - (Math.abs(uy) > 0.5 ? 0.25 : 0);
+    b = builder(T);
+    b.add(G.cyl12, C.ironDark, 0, -0.35, 0, 0, 0, 0, 0.17, 0.7, 0.17);
+    b.add(new T.TorusGeometry(0.17, 0.03, 4, 12), C.brass, 0, -0.02, 0, Math.PI / 2, 0, 0);
+    b.add(G.box, C.iron, 0, -0.7, 0, 0, 0, 0, 0.5, 0.08, 0.5);
+    const base = b.mesh();
+    base.position.set(ax, ay, -0.05); base.rotation.z = Math.atan2(uy, ux) - Math.PI / 2;
+    g.add(base);
+    const rod = new T.Mesh(G.cyl8, mat.steel);
+    g.add(rod);
+    // 動く範囲を示すレール（奥）
+    b = builder(T);
+    for (const s of [-1, 1]) {
+      const ox = -uy * s * 0.6, oy = ux * s * 0.6;
+      b.beam(cx + ox - ux * 0.3, cy + oy - uy * 0.3, cx + ox + dx + ux * 0.3, cy + oy + dy + uy * 0.3, -0.45, 0.08, 0.08, C.ironDark);
+      b.disc(G.cyl8, C.brass, cx + ox + dx + ux * 0.3, cy + oy + dy + uy * 0.3, -0.4, 0.07, 0.06);
+    }
+    g.add(b.mesh());
+    const v = new T.Vector3();
+    let t = 0;
+    const setRod = (ox, oy) => {
+      const ex = cx + ox, ey = cy + oy - 0.25;
+      const len = Math.max(0.05, Math.hypot(ex - ax, ey - ay));
+      rod.position.set((ax + ex) / 2, (ay + ey) / 2, -0.05);
+      rod.scale.set(0.07, len, 0.07);
+      rod.rotation.z = Math.atan2(ey - ay, ex - ax) - Math.PI / 2;
+    };
+    setRod(0, 0);
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        let o = ps && ps.offset;
+        if (!o) { const k = 0.5 - 0.5 * Math.cos(t * 0.9); o = v.set(dx * k, dy * k, 0); }
+        plat.position.set(o.x, o.y, 0);
+        setRod(o.x, o.y);
+      },
+    };
+  },
+
+  launcher(T, p) {
+    const { G, mat } = K;
+    const w = p.w || 1.2, g = new T.Group();
+    g.position.set(p.x, p.y, 0);
+    let b = builder(T);
+    // 箱（板の下に吊り下がる）
+    b.add(G.box, C.iron, 0, -0.42, 0, 0, 0, 0, w + 0.1, 0.5, 0.62);
+    b.add(G.box, C.ironDark, 0, -0.19, 0, 0, 0, 0, w + 0.18, 0.06, 0.66);
+    for (const s of [-1, 1]) b.add(G.box, C.brass, s * (w / 2 + 0.06), -0.42, 0, 0, 0, 0, 0.06, 0.56, 0.66);
+    // 上向きの矢印（手前）
+    for (let k = 0; k < 2; k++) {
+      b.beam(-0.16, -0.58 + k * 0.17, 0, -0.48 + k * 0.17, 0.32, 0.05, 0.02, C.gold);
+      b.beam(0, -0.48 + k * 0.17, 0.16, -0.58 + k * 0.17, 0.32, 0.05, 0.02, C.gold);
+    }
+    g.add(b.mesh());
+    addBadge(g, p.key || 'B', w / 2 - 0.12, -0.42, 0.34, 0.3);
+    // バネ（板とつながって伸びる）
+    const spring = new T.Mesh(G.spring, mat.vc);
+    const sb = builder(T); sb.add(G.spring, C.brassLight); spring.geometry = sb.build();
+    spring.position.set(0, -0.62, 0); spring.scale.set(0.5, 0.5, 0.5);
+    g.add(spring);
+    // 板（辛子色のフェルト）
+    const plate = laneGroup(T, 'launcher', w - 0.04); plate.children[0].position.x = plate.children[1].position.x = -(w - 0.04) / 2; plate.scale.y = 0.45; g.add(plate);
+
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        let y;
+        if (ps && ps.offset) y = ps.offset.y;
+        else if (ps && ps.press != null) y = ps.press * PART_DIMS.launcherJump;
+        else { const k = (t % 2.2); y = k < 0.12 ? (k / 0.12) * 0.4 : Math.max(0, 0.4 - (k - 0.12) * 0.6); }
+        plate.position.y = y;
+        spring.scale.y = 0.5 + y;
+      },
+    };
+  },
+
+  seesaw(T, p) {
+    const { G } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    let b = builder(T);
+    // 支柱（奥）
+    for (const s of [-1, 1]) b.beam(s * 0.55, -1.3, 0, -0.18, -0.38, 0.1, 0.1, C.copper);
+    b.add(G.box, C.ironDark, 0, -1.33, -0.38, 0, 0, 0, 1.4, 0.08, 0.3);
+    b.disc(G.cyl12, C.ironDark, 0, -0.18, 0, 0.07, 0.9);
+    g.add(b.mesh());
+    // 板（さび色のフェルト）
+    const plank = new T.Group(); g.add(plank);
+    const lane = laneGroup(T, 'seesaw', p.len); lane.position.x = -p.len / 2; plank.add(lane);
+    b = builder(T);
+    b.disc(G.hubGear, C.brass, 0, -0.18, 0.36, 0.2, 0.08);
+    b.disc(G.cyl12, C.copper, 0, -0.18, 0.41, 0.07, 0.04);
+    for (const s of [-1, 1]) b.add(G.box, C.gold, s * (p.len / 2 - 0.2), -0.13, 0.33, 0, 0, 0, 0.25, 0.06, 0.02);
+    plank.add(b.mesh());
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        plank.rotation.z = ps && ps.angle != null ? ps.angle : Math.sin(t * 0.8) * (p.maxAngle || 0.3);
+      },
+    };
+  },
+
+  rotor(T, p) {
+    const { G } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    const spin = new T.Group(); g.add(spin);
+    const r = p.r, n = p.arms || 3, hub = r * PART_DIMS.rotorHubRatio;
+    let b = builder(T);
+    // 奥の大歯車（飾り。一緒に回る）
+    b.add(G.bigGear, C.copperDark, 0, 0, -0.55, 0, 0, 0, r * 1.02, r * 1.02, 0.12);
+    // 腕（中心線が当たり判定の線分。上下に0.15ずつの太さ）
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const m = new T.Matrix4().makeRotationZ(a);
+      b.frame(m);
+      b.add(G.box, C.brass, (hub + r) / 2, 0, 0, 0, 0, 0, r - hub, 0.3, 0.5);
+      b.add(G.box, C.brassDark, (hub + r) / 2, 0, 0, 0, 0, 0, r - hub - 0.1, 0.18, 0.56);
+      for (let x = hub + 0.3; x < r - 0.1; x += 0.45) b.disc(G.cyl6, C.brassLight, x, 0, 0.29, 0.035, 0.02);
+      b.disc(G.cyl12, C.copper, r, 0, 0, 0.15, 0.56);
+      b.disc(G.cyl12, C.gold, r, 0, 0.29, 0.08, 0.02);
+    }
+    b.frame(null);
+    b.disc(G.hubGear, C.brass, 0, 0, 0, hub, 0.62);
+    b.disc(G.cyl16, C.copper, 0, 0, 0.32, hub * 0.55, 0.04);
+    b.disc(G.cyl8, C.ironDark, 0, 0, 0.34, hub * 0.2, 0.04);
+    spin.add(b.mesh());
+    // 軸受け（奥の壁へ）
+    b = builder(T);
+    b.disc(G.cyl12, C.ironDark, 0, 0, -0.9, 0.18, 0.7);
+    g.add(b.mesh());
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) { t += dt; spin.rotation.z = ps && ps.angle != null ? ps.angle : t * (p.speed || 0.4); },
+    };
+  },
+
+  conveyor(T, p) {
+    const { G, mat } = K;
+    const fr = segFrame(T, p.x1, p.y1, p.x2, p.y2);
+    const flip = fr.x1 !== p.x1 || fr.y1 !== p.y1; // 線分を入れ替えたら向きも反転
+    const dir = Math.sign(p.speed || 1) * (flip ? -1 : 1);
+    const g = new T.Group();
+    const body = laneGroup(T, 'belt', fr.L); body.position.set(fr.x1 + Math.sin(fr.a) * 0.1, fr.y1 - Math.cos(fr.a) * 0.1, 0); body.rotation.z = fr.a; g.add(body);
+    let b = builder(T).frame(fr.m);
+    for (const x of [0.1, fr.L - 0.1]) { b.disc(G.cyl12, C.iron, x, -0.12, 0, 0.13, 0.62); b.disc(G.hubGear, C.brass, x, -0.12, 0.33, 0.12, 0.05); }
+    g.add(b.mesh());
+    const tex = K.tex.belt.clone(); tex.needsUpdate = true;
+    tex.repeat.set((fr.L / 0.5) * dir, 1);
+    const belt = new T.Mesh(G.box, mat.belt.clone()); belt.material.map = tex;
+    belt.scale.set(fr.L - 0.05, 0.06, 0.52);
+    belt.position.set(fr.x1 + Math.cos(fr.a) * fr.L / 2 - Math.sin(fr.a) * -0.03, fr.y1 + Math.sin(fr.a) * fr.L / 2 + Math.cos(fr.a) * -0.03, 0);
+    belt.rotation.z = fr.a;
+    g.add(belt);
+    const sp = Math.abs(p.speed || 1);
+    return { object: g, update(dt) { tex.offset.x -= (sp * dt) / 0.5; } };
+  },
+
+  fan(T, p) {
+    const { G, mat } = K;
+    const g = new T.Group();
+    const fx = p.fx || 0, fy = p.fy || 0, horiz = Math.abs(fx) > Math.abs(fy);
+    const x0 = p.x - p.w / 2, x1 = p.x + p.w / 2, y0 = p.y, y1 = p.y + p.h;
+    // 吹き出し口：力の向きと反対側の辺に置く
+    const vent = new T.Group(); g.add(vent);
+    let len, ang;
+    if (horiz) { len = p.h; ang = Math.PI / 2; vent.position.set(fx > 0 ? x0 : x1, (y0 + y1) / 2, 0); vent.rotation.z = fx > 0 ? -Math.PI / 2 : Math.PI / 2; }
+    else { len = p.w; ang = 0; vent.position.set(p.x, fy > 0 ? y0 : y1, 0); vent.rotation.z = fy > 0 ? 0 : Math.PI; }
+    let b = builder(T);
+    b.add(G.box, C.iron, 0, -0.2, 0, 0, 0, 0, len, 0.4, 0.66);
+    b.add(G.box, C.copper, 0, -0.01, 0, 0, 0, 0, len + 0.1, 0.06, 0.7);
+    for (let x = -len / 2 + 0.15; x < len / 2 - 0.1; x += 0.22) b.add(G.box, C.brass, x, 0.02, 0, 0, 0, 0, 0.06, 0.05, 0.64);
+    for (const s of [-1, 1]) b.add(G.box, C.ironDark, s * (len / 2 + 0.02), -0.2, 0, 0, 0, 0, 0.08, 0.42, 0.7);
+    b.disc(G.cyl16, C.ironDark, 0, -0.2, 0.33, 0.17, 0.02);
+    vent.add(b.mesh());
+    const blades = new T.Group(); blades.position.set(0, -0.2, 0.35); vent.add(blades);
+    b = builder(T);
+    for (let k = 0; k < 4; k++) b.add(G.box, C.brassLight, 0, 0, 0, 0, 0.35, (k * Math.PI) / 2, 0.3, 0.07, 0.02);
+    b.disc(G.cyl8, C.copper, 0, 0, 0.01, 0.05, 0.03);
+    blades.add(b.mesh());
+    // 風の粒
+    const N = Math.min(60, Math.max(16, Math.round(p.w * p.h * 3)));
+    const pos = new Float32Array(N * 3), rnd = Array.from({ length: N }, () => Math.random());
+    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+    const pts = new T.Points(geo, mat.wind); pts.frustumCulled = false; g.add(pts);
+    const fl = Math.hypot(fx, fy) || 1, ux = fx / fl, uy = fy / fl;
+    let t = 0;
+    const place = () => {
+      for (let i = 0; i < N; i++) {
+        const ph = (rnd[i] + t * 0.6) % 1, side = ((rnd[i] * 7.31) % 1);
+        let x, y;
+        if (horiz) { x = ux > 0 ? x0 + ph * p.w : x1 - ph * p.w; y = y0 + side * p.h; }
+        else { y = uy > 0 ? y0 + ph * p.h : y1 - ph * p.h; x = x0 + side * p.w; }
+        pos[i * 3] = x + Math.sin(t * 3 + i) * 0.05; pos[i * 3 + 1] = y; pos[i * 3 + 2] = ((rnd[i] * 13.7) % 1) * 0.8 - 0.4;
+      }
+      geo.attributes.position.needsUpdate = true;
+    };
+    place();
+    return {
+      object: g,
+      update(dt, ps) {
+        const on = !(ps && ps.active === false);
+        if (on) { t += dt; blades.rotation.z += dt * 14; place(); }
+        pts.visible = on;
+      },
+    };
+  },
+
+  crumble(T, p) {
+    const { G } = K;
+    const fr = segFrame(T, p.x1, p.y1, p.x2, p.y2);
+    const g = new T.Group();
+    const moving = new T.Group(); g.add(moving);
+    // 板を数枚に分けて、ひびの入った古い木の足場に見せる
+    const n = Math.max(2, Math.round(fr.L / 0.9)), w = fr.L / n;
+    const boards = [];
+    for (let i = 0; i < n; i++) {
+      const m = laneGroup(T, 'crumble', w - 0.05); m.position.x = -(w - 0.05) / 2;
+      const holder = new T.Group();
+      holder.position.set(fr.x1 + Math.cos(fr.a) * (w * (i + 0.5)), fr.y1 + Math.sin(fr.a) * (w * (i + 0.5)), 0);
+      holder.rotation.z = fr.a;
+      holder.add(m); moving.add(holder); boards.push(holder);
+    }
+    // 支えの金具（落ちない）
+    const b = builder(T).frame(fr.m);
+    for (const x of [0, fr.L]) { b.add(G.box, C.iron, x, -0.12, -0.32, 0, 0, 0, 0.14, 0.3, 0.1); b.add(G.endGear, C.copper, x, -0.12, -0.26); }
+    b.frame(null); g.add(b.mesh());
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        let shake = 0, off = null, fallen = false;
+        if (ps) { shake = ps.shake || 0; off = ps.offset; fallen = !!ps.fallen; }
+        else { const k = t % 5.5; shake = k < 0.8 ? k / 0.8 : 0; fallen = k >= 0.8 && k < 4.8; off = fallen ? { x: 0, y: -Math.min(12, 0.5 * 12 * (k - 0.8) ** 2) } : null; }
+        moving.position.set(off ? off.x : 0, off ? off.y : 0, 0);
+        boards.forEach((h, i) => {
+          h.children[0].position.y = Math.sin(t * 40 + i * 2) * 0.03 * shake;
+          h.children[0].rotation.z = fallen ? (i % 2 ? 0.25 : -0.2) * Math.min(1, -(off ? off.y : 0) / 2) : Math.sin(t * 33 + i) * 0.03 * shake;
+        });
+        moving.visible = !(fallen && off && off.y < -14);
+      },
+    };
+  },
+
+  gate(T, p) {
+    const { G } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    const h = p.h || 2.4, W = PART_DIMS.gateWidth;
+    let b = builder(T);
+    // レール（奥と手前）
+    for (const z of [-0.36, 0.36]) {
+      for (const s of [-1, 1]) b.add(G.box, C.iron, s * (W / 2 + 0.06), h + 0.15, z, 0, 0, 0, 0.06, h * 2 + 0.6, 0.06);
+      b.add(G.box, C.brass, 0, h * 2 + 0.45, z, 0, 0, 0, W + 0.3, 0.1, 0.08);
+    }
+    b.disc(G.hubGear, C.brass, 0, h * 2 + 0.55, 0.4, 0.22, 0.06);
+    g.add(b.mesh());
+    addBadge(g, p.key || 'A', 0, h * 2 + 0.55, 0.45, 0.34);
+    // 扉（さび色のフェルト。縫い目が横にならぶ）
+    const door = new T.Group(); g.add(door);
+    const slab = new T.Mesh(feltBoxGeo(T, W, h, 0.6), K_felt.gate.side); slab.position.y = h / 2; door.add(slab);
+    b = builder(T);
+    for (let k = 0; k < 4; k++) b.add(G.box, k % 2 ? C.gold : C.ironDark, 0, 0.08 + k * 0.08, 0.31, 0, 0, 0, W - 0.02, 0.08, 0.02);
+    b.disc(G.hubGear, C.brassLight, 0, h * 0.6, 0.32, 0.15, 0.04);
+    door.add(b.mesh());
+
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        let y;
+        if (ps && ps.offset) y = ps.offset.y;
+        else if (ps && ps.open != null) y = ps.open * (h + PART_DIMS.gateExtra);
+        else y = (0.5 - 0.5 * Math.cos(t * 0.9)) * (h + PART_DIMS.gateExtra);
+        door.position.y = y;
+      },
+    };
+  },
+
+  hammer(T, p) {
+    const { G } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    let b = builder(T);
+    b.add(G.box, C.ironDark, 0, 0.25, -0.35, 0, 0, 0, 0.7, 0.7, 0.1);
+    b.disc(G.cyl12, C.iron, 0, 0, -0.1, 0.16, 0.5);
+    g.add(b.mesh());
+    const arm = new T.Group(); g.add(arm);
+    const L = p.len, R = PART_DIMS.hammerHeadR;
+    b = builder(T);
+    b.disc(G.hubGear, C.brass, 0, 0, 0.12, 0.22, 0.1);
+    b.add(G.box, C.iron, 0, -L / 2, 0.12, 0, 0, 0, 0.14, L, 0.1);
+    b.add(G.box, C.ironDark, 0, -L / 2, 0.12, 0, 0, 0, 0.06, L - 0.3, 0.12);
+    // 頭：赤い鉄の重り（危険）。黒い帯と金のリベット
+    for (const z of [-0.25, 0.25]) b.disc(G.cyl16, C.ironDark, 0, -L, z, R + 0.02, 0.08);
+    b.disc(G.cyl16, C.dangerDark, 0, -L, 0.36, R * 0.6, 0.02);
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; b.disc(G.cyl6, C.gold, Math.cos(a) * R * 0.78, -L + Math.sin(a) * R * 0.78, 0.36, 0.04, 0.02); }
+    arm.add(b.mesh());
+    const head = new T.Mesh(G.cyl16, K.mat.feltHazard); head.scale.set(R, 0.7, R); head.rotation.x = Math.PI / 2; head.position.set(0, -L, 0); arm.add(head);   // 赤いフェルトの重り
+    const eye = new T.Mesh(G.sph, K.mat.danger); eye.scale.setScalar(0.1); eye.position.set(0, -L, 0.38); arm.add(eye);
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        arm.rotation.z = ps && ps.angle != null ? ps.angle : (p.amp || 1) * Math.sin((2 * Math.PI * t) / (p.period || 3));
+      },
+    };
+  },
+
+  spikes(T, p) {
+    const { G } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    const spin = new T.Group(); g.add(spin);
+    const b = builder(T);
+    b.add(G.spikeGear, C.iron, 0, 0, 0, 0, 0, 0, p.r, p.r, 0.5);
+    b.add(G.spikeGear, C.danger, 0, 0, 0, 0, 0, Math.PI / 10, p.r * 0.82, p.r * 0.82, 0.56);
+    b.disc(G.cyl12, C.ironDark, 0, 0, 0, p.r * 0.3, 0.62);
+    spin.add(b.mesh());
+    const core = new T.Mesh(G.sph, K.mat.danger); core.scale.set(p.r * 0.16, p.r * 0.16, 0.05); core.position.z = 0.32; spin.add(core);
+    let t = 0;
+    return { object: g, update(dt) { t += dt; spin.rotation.z = -t * 1.6; } };
+  },
+
+  checkpoint(T, p) {
+    const { G, mat } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, -0.55);
+    let b = builder(T);
+    b.add(G.box, C.ironDark, 0, 0.06, 0, 0, 0, 0, 0.7, 0.12, 0.4);
+    b.add(G.cyl12, C.brass, 0, 0.8, 0, 0, 0, 0, 0.07, 1.4, 0.07);
+    b.add(G.cyl12, C.copper, 0, 0.18, 0, 0, 0, 0, 0.14, 0.14, 0.14);
+    b.disc(G.cyl16, C.brassDark, 0, 1.6, 0, 0.32, 0.12);
+    b.disc(G.cyl16, C.face, 0, 1.6, 0.06, 0.24, 0.02);
+    g.add(b.mesh());
+    // ランプの輪（通過すると暖色に灯る）
+    const ringMat = new T.MeshBasicMaterial({ color: '#2b5a5a' });
+    const ring = new T.Mesh(new T.TorusGeometry(0.27, 0.035, 5, 20), ringMat); ring.position.set(0, 1.6, 0.08); g.add(ring);
+    const halo = new T.Mesh(G.plane, mat.halo); halo.scale.setScalar(1.6); halo.position.set(0, 1.6, 0.1); halo.visible = false; g.add(halo);
+    // 大きなゼンマイ
+    const key = new T.Group(); key.position.set(0, 1.6, 0.12); g.add(key);
+    b = builder(T);
+    b.add(G.box, C.brass, 0, 0, 0, 0, 0, 0, 0.1, 0.1, 0.06);
+    for (const x of [-0.13, 0.13]) { b.disc(G.cyl16, C.brassLight, x, 0, 0, 0.11, 0.05); b.disc(G.cyl12, C.brassDark, x, 0, 0.01, 0.045, 0.06); }
+    key.add(b.mesh());
+    let t = 0, spinV = 0.6, was = false;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        const on = ps ? !!ps.active : (t % 6) > 3;
+        if (on && !was) spinV = 14;
+        was = on;
+        spinV = damp(spinV, on ? 1.5 : 0.4, 1.5, dt);
+        key.rotation.z -= spinV * dt;
+        ringMat.color.set(on ? C.lamp : '#2b5a5a');
+        halo.visible = on; if (on) halo.scale.setScalar(1.5 + Math.sin(t * 4) * 0.1);
+      },
+    };
+  },
+
+  goal(T, p) {
+    const { G, mat } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, -0.45);
+    let b = builder(T);
+    b.add(G.box, C.ironDark, 0, 0.08, 0, 0, 0, 0, 0.8, 0.16, 0.5);
+    b.add(G.cyl12, C.brass, 0, 1.75, 0, 0, 0, 0, 0.06, 3.4, 0.06);
+    for (let y = 0.4; y < 3.3; y += 0.7) b.add(new T.TorusGeometry(0.075, 0.02, 4, 10), C.copper, 0, y, 0, Math.PI / 2, 0, 0);
+    b.add(G.sph, C.brassLight, 0, 3.5, 0, 0, 0, 0, 0.1, 0.1, 0.1);
+    g.add(b.mesh());
+    const top = new T.Group(); top.position.set(0, 3.62, 0); g.add(top);
+    b = builder(T); b.disc(G.hubGear, C.gold, 0, 0, 0, 0.16, 0.05); top.add(b.mesh());
+    // 旗（布を頂点で波打たせる）
+    const [c, x] = canvas(256, 160);
+    x.drawImage(feltCanvas({ base: FELT.cream.base, stitch: FELT.cream.stitch, w: 256, h: 160, border: false, seed: 5 }), 0, 0);
+    x.fillStyle = C.paint; x.fillRect(0, 0, 256, 18); x.fillRect(0, 142, 256, 18);
+    for (let i = 0; i < 16; i++) { x.fillStyle = i % 2 ? C.brass : C.copper; x.fillRect(i * 16, 18, 16, 6); x.fillRect(i * 16 + 8, 136, 16, 6); }
+    x.save(); x.translate(80, 80); x.fillStyle = C.brass;
+    x.beginPath();
+    for (let i = 0; i <= 48; i++) { const a = (i / 48) * Math.PI * 2, r = (i % 4 < 2) ? 42 : 34; x.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    x.fill(); x.fillStyle = C.cream; x.beginPath(); x.arc(0, 0, 14, 0, Math.PI * 2); x.fill(); x.restore();
+    x.fillStyle = '#3a2414'; x.font = 'bold 40px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('ゴール', 182, 82);
+    const flagTex = toTex(T, c);
+    const fgeo = new T.PlaneGeometry(1.5, 0.94, 10, 3); fgeo.translate(0.75 + 0.06, 0, 0);
+    const base = fgeo.attributes.position.array.slice();
+    const flagMat = new T.MeshLambertMaterial({ map: flagTex, side: T.DoubleSide });
+    const flag = new T.Mesh(fgeo, flagMat); flag.position.set(0, 2.9, 0); g.add(flag);
+    const halo = new T.Mesh(G.plane, mat.halo); halo.scale.setScalar(2.6); halo.position.set(0.8, 2.9, -0.1); halo.visible = false; g.add(halo);
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        const reached = !!(ps && (ps.active || ps.collected));
+        const pa = fgeo.attributes.position;
+        for (let i = 0; i < pa.count; i++) {
+          const bx = base[i * 3], k = (bx - 0.06) / 1.5;
+          pa.array[i * 3 + 2] = Math.sin(t * (reached ? 9 : 4) - bx * 3) * 0.12 * k;
+          pa.array[i * 3 + 1] = base[i * 3 + 1] - k * k * 0.05;
+        }
+        pa.needsUpdate = true;
+        top.rotation.z += dt * (reached ? 8 : 1);
+        halo.visible = reached;
+      },
+    };
+  },
+
+  bolt(T, p) {
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    const m = new T.Mesh(boltGeo(T), K.mat.gold); g.add(m);
+    return collectible(g, m, 1);
+  },
+
+  goldgear(T, p) {
+    const { G, mat } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    const b = builder(T);
+    b.add(G.midGear, C.gold, 0, 0, 0, 0, 0, 0, 0.42, 0.42, 0.12);
+    b.disc(G.cyl12, C.goldDark, 0, 0, 0, 0.12, 0.16);
+    const m = new T.Mesh(b.build(), mat.gold); g.add(m);
+    const gem = new T.Mesh(G.sph, mat.lcd); gem.scale.set(0.08, 0.08, 0.05); gem.position.z = 0.08; m.add(gem);
+    const halo = new T.Mesh(G.plane, mat.halo); halo.scale.setScalar(1.8); halo.position.z = -0.1; g.add(halo);
+    return collectible(g, m, 0.6, halo);
+  },
+
+  sign(T, p) {
+    const { G } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, -0.6);
+    const b = builder(T);
+    b.add(G.box, C.woodDark, 0, 0.9, 0, 0, 0, 0, 0.1, 1.8, 0.1);
+    for (const [x, y] of [[-0.98, 1.66], [0.98, 1.66], [-0.98, 2.64], [0.98, 2.64]]) b.disc(G.cyl6, C.brassLight, x, y, 0.0, 0.035, 0.03);
+    g.add(b.mesh());
+    const back = new T.Mesh(feltBoxGeo(T, 2.1, 1.08, 0.06), K_felt.gate.side); back.position.set(0, 2.15, -0.04); g.add(back);
+    const board = new T.Mesh(G.plane, new T.MeshBasicMaterial({ map: textTexture(T, p.text || '') }));
+    board.scale.set(1.96, 0.98, 1); board.position.set(0, 2.15, 0.0); g.add(board);
+    return { object: g };
+  },
+};
+
+let _boltGeo = null;
+function boltGeo(T) {
+  if (_boltGeo) return _boltGeo;
+  const { G } = K, b = builder(T);
+  b.add(G.cyl6, C.gold, 0, 0, 0, Math.PI / 2, 0, Math.PI / 6, 0.2, 0.1, 0.2);
+  b.add(G.cyl12, C.goldDark, 0, 0, -0.07, Math.PI / 2, 0, 0, 0.24, 0.025, 0.24);
+  b.add(G.cyl8, C.gold, 0, 0, -0.17, Math.PI / 2, 0, 0, 0.075, 0.2, 0.075);
+  b.add(G.box, C.goldDark, 0, 0, 0.051, 0, 0, 0, 0.2, 0.035, 0.01);
+  _boltGeo = b.build();
+  return _boltGeo;
+}
+function collectible(g, m, spinRate, halo) {
+  let t = Math.random() * 6, got = 0;
+  const y0 = 0;
+  return {
+    object: g,
+    update(dt, ps) {
+      t += dt;
+      const taken = !!(ps && ps.collected);
+      got = taken ? Math.min(1, got + dt * 4) : 0;
+      m.rotation.y = t * 2.2 * spinRate + got * 12;
+      m.position.y = y0 + Math.sin(t * 2.4) * 0.07 + got * 0.8;
+      const s = 1 - got; m.scale.setScalar(Math.max(0.001, s * (1 + got * 0.6)));
+      if (halo) { halo.visible = !taken; halo.scale.setScalar(1.6 + Math.sin(t * 3) * 0.15); }
+      g.visible = got < 1;
+    },
+  };
+}
+
+// bolt を全部1つの InstancedMesh で描く（1ドローコール）。collect(i) で i 番目を消す
+export function createBoltBatch(THREE, parts) {
+  const T = THREE; initModels(T);
+  const list = parts.filter((p) => p.type === 'bolt');
+  const im = new T.InstancedMesh(boltGeo(T), K.mat.gold, Math.max(1, list.length));
+  im.name = 'Bolts';
+  const got = new Float32Array(list.length), m4 = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(), s = new T.Vector3(), v = new T.Vector3();
+  const taken = new Uint8Array(list.length);
+  let t = 0;
+  im.count = list.length;
+  function update(dt) {
+    t += dt;
+    for (let i = 0; i < list.length; i++) {
+      if (taken[i]) got[i] = Math.min(1, got[i] + dt * 4);
+      const k = got[i], sc = k >= 1 ? 0 : (1 - k) * (1 + k * 0.6);
+      m4.compose(v.set(list[i].x, list[i].y + Math.sin(t * 2.4 + i) * 0.07 + k * 0.8, 0), q.setFromEuler(e.set(0, t * 2.2 + i * 0.7 + k * 12, 0)), s.setScalar(sc));
+      im.setMatrixAt(i, m4);
+    }
+    im.instanceMatrix.needsUpdate = true;
+  }
+  update(0);
+  return {
+    object: im, parts: list, update,
+    collect(i) { taken[i] = 1; },
+    reset() { taken.fill(0); got.fill(0); },
+  };
+}
+
+// =====================================================================
+// 背景：自然（空・太陽・雲・山・丘・森・花）をフェルトの切り抜きで重ねたジオラマ。色は ui/felt.js の FELT_NATURE。
+//   空と太陽はカメラに付く。山・丘・森は奥行きの違う板で、ふつうの遠近で視差が出る（縦は少しカメラに追従）。
+//   各層は「頂点カラー＋共有のフェルト繊維テクスチャ」の1メッシュと、縫い目の点線の1メッシュ（LineSegments）。
+//   奥から順に描くだけ（深度なし）なので、層の中の並び＝描く順。ドローコールは全部で約 25。
+// update(dt, camera)：カメラの位置を渡す（未指定でもよい）
+// =====================================================================
+export function createBackground(THREE, course) {
+  const T = THREE; initModels(T);
+  const NAT = FELT_NATURE, D = 16;                    // D = ゲームのカメラ距離
+  const root = new T.Group(); root.name = 'Background';
+  const bb = courseBounds(course), refY = (bb.minY + bb.maxY) / 2;
+  let seed = hashStr(course.id || 'c');
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const R = (a, b) => a + (b - a) * rnd();
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length) % arr.length];
+  const WHITE = new T.Color('#f7eed9');
+  const bgMat = K.bgMat || (K.bgMat = new T.MeshBasicMaterial({ map: K.bgTex, vertexColors: true, side: T.DoubleSide, depthTest: false, depthWrite: false, fog: false }));
+  const lineMat = K.bgLine || (K.bgLine = new T.LineBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false, fog: false }));
+  const layers = [];
+  let order = -2000;
+
+  function Layer(depth, o = {}) {
+    const s = (D - depth) / D, view = 0.63 * (D - depth);
+    const tile = 3.2 * s;
+    const pos = [], col = [], uv = [], lp = [], lc = [];
+    const c1 = new T.Color();
+    const v = (x, y, c) => { pos.push(x, y, 0); col.push(c.r, c.g, c.b); uv.push(x / tile, y / tile); };
+    const C = (c) => (c.isColor ? c : c1.set(c));
+    const L = {
+      depth, s, view, group: new T.Group(), gamma: o.gamma ?? 0, pin: !!o.pin,
+      halfW: 0.315 * 2.3 * (D - depth),
+      tri(ax, ay, bx, by, cx, cy, c) { c = C(c).clone(); v(ax, ay, c); v(bx, by, c); v(cx, cy, c); },
+      fan(pts, c) { c = C(c).clone(); for (let i = 1; i < pts.length - 1; i++) { v(pts[0][0], pts[0][1], c); v(pts[i][0], pts[i][1], c); v(pts[i + 1][0], pts[i + 1][1], c); } },
+      circle(cx, cy, r, c, n = 14) { const p = []; for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; p.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); } L.fan([[cx, cy], ...p, p[0]], c); },
+      rect(x, y, w, h, c) { L.fan([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], c); },
+      ridge(xs, ys, bottom, c) { c = C(c).clone(); for (let i = 0; i < xs.length - 1; i++) { v(xs[i], bottom, c); v(xs[i + 1], bottom, c); v(xs[i + 1], ys[i + 1], c); v(xs[i], bottom, c); v(xs[i + 1], ys[i + 1], c); v(xs[i], ys[i], c); } },
+      // 点線の縫い目（pts を順にたどる）
+      dash(pts, closed, c, dash = 0.5, gap = 0.36) {
+        c = C(c).clone(); dash *= s; gap *= s;
+        const n = pts.length, last = closed ? n : n - 1; let on = true, rem = dash;
+        for (let i = 0; i < last; i++) {
+          const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % n]; const len = Math.hypot(x2 - x1, y2 - y1); if (!len) continue;
+          const ux = (x2 - x1) / len, uy = (y2 - y1) / len; let t = 0;
+          while (t < len) {
+            const step = Math.min(rem, len - t);
+            if (on) { lp.push(x1 + ux * t, y1 + uy * t, 0, x1 + ux * (t + step), y1 + uy * (t + step), 0); lc.push(c.r, c.g, c.b, c.r, c.g, c.b); }
+            t += step; rem -= step; if (rem <= 1e-6) { on = !on; rem = on ? dash : gap; }
+          }
+        }
+      },
+      stitchColor(c) { return C(c).clone().lerp(WHITE, 0.5); },
+    };
+    L.group.position.z = depth;
+    layers.push(L);
+    L.build = () => {
+      const g = new T.BufferGeometry();
+      g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new T.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+      const m = new T.Mesh(g, bgMat); m.frustumCulled = false; m.renderOrder = order++; L.group.add(m);
+      if (lp.length) {
+        const lg = new T.BufferGeometry();
+        lg.setAttribute('position', new T.Float32BufferAttribute(lp, 3)); lg.setAttribute('color', new T.Float32BufferAttribute(lc, 3));
+        const ls = new T.LineSegments(lg, lineMat); ls.frustumCulled = false; ls.renderOrder = order++; L.group.add(ls);
+      }
+      root.add(L.group);
+    };
+    return L;
+  }
+  // ある奥行きで、カメラが refY にいる時に画面の高さの frac（0=下端,1=上端）に見える世界の y
+  const yAt = (L, frac) => refY + (frac - 0.5) * L.view;
+  const xRange = (L) => [bb.minX - L.halfW - 4, bb.maxX + L.halfW + 4];
+
+  // ---- 空（カメラに付く）----
+  const sky = Layer(-120, { pin: true });
+  { const W = 0.315 * 2.6 * (D + 120), H = 0.315 * 2.2 * (D + 120) * 1.2;
+    const top = new T.Color('#74aeb5'), bot = new T.Color('#b4dcd6'), c = new T.Color(NAT.sky);
+    top.lerp(c, 0.25); bot.lerp(c, 0.4);
+    const q = (x, y, cc) => sky; // 形だけ
+    sky.ridge([-W, W], [H, H], -H, c);
+    // 帯状にグラデーション（フェルトを重ね貼りした雰囲気）
+    for (let k = 0; k < 4; k++) { const y0 = -H + (k / 4) * 2 * H, y1 = y0 + (2 * H) / 4; const cc = bot.clone().lerp(top, k / 3); sky.fan([[-W, y0], [W, y0], [W, y1], [-W, y1]], cc); }
+    // 太陽（フェルトの2重の円と縫い目）
+    const sx = W * 0.42, sy = H * 0.38, r = 12;
+    sky.circle(sx, sy, r * 1.35, new T.Color(NAT.sun).lerp(new T.Color(NAT.sky), 0.7), 28);
+    sky.circle(sx, sy, r, NAT.sun, 28);
+    sky.circle(sx, sy, r * 0.62, '#f8dd7a', 24);
+    const ring = []; for (let i = 0; i < 40; i++) { const a = (i / 40) * Math.PI * 2; ring.push([sx + Math.cos(a) * r * 0.88, sy + Math.sin(a) * r * 0.88]); }
+    sky.dash(ring, true, '#a07814', 1.6, 1.2);
+  }
+  sky.build();
+
+  // ---- 雲（ゆっくり流れる）----
+  const clouds = Layer(-100, { gamma: 0.95 });
+  { const [x0, x1] = xRange(clouds);
+    for (let x = x0; x < x1; x += R(34, 62)) {
+      const y = yAt(clouds, R(0.66, 0.92)), s = R(0.8, 1.3) * clouds.view / 70;
+      const parts = [[0, 0, 4.2], [4.6, -0.6, 3.4], [-4.4, -0.8, 3.1], [8.2, -1.4, 2.4]];
+      for (const [dx, dy, r] of parts) clouds.circle(x + dx * s, y + dy * s, r * s, NAT.cloud);
+      clouds.rect(x - 7.2 * s, y - 3.4 * s, 17 * s, 2.6 * s, NAT.cloud);
+      const outline = [[x - 7.2 * s, y - 3.3 * s], [x + 9.6 * s, y - 3.3 * s]];
+      clouds.dash([[x - 6 * s, y - 2.2 * s], [x + 9 * s, y - 2.2 * s]], false, '#b0b8bc', 0.9, 0.7);
+    }
+  }
+  clouds.build();
+
+  // ---- 山（山頂に雪のフェルト）----
+  const mountain = (depth, frac, hFrac, colorHex, gamma) => {
+    const L = Layer(depth, { gamma }); const [x0, x1] = xRange(L);
+    const base = yAt(L, frac), H = hFrac * L.view, xs = [], ys = [], peaks = [];
+    let x = x0, up = true;
+    while (x < x1) {
+      const y = up ? base + H * R(0.7, 1.15) : base + H * R(0.12, 0.35);
+      xs.push(x); ys.push(y); if (up) peaks.push(xs.length - 1);
+      x += R(0.16, 0.3) * L.view * (up ? 1 : 0.8); up = !up;
+    }
+    const bottom = base - L.view * 2.2, col = new T.Color(colorHex);
+    L.ridge(xs, ys, bottom, col);
+    for (const i of peaks) {
+      if (i < 1 || i >= xs.length - 1) continue;
+      const px = xs[i], py = ys[i], lx = xs[i - 1], ly = ys[i - 1], rx = xs[i + 1], ry = ys[i + 1];
+      const f = 0.62, a = [px + (lx - px) * (1 - f), py + (ly - py) * (1 - f)], b = [px + (rx - px) * (1 - f), py + (ry - py) * (1 - f)];
+      const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - (py - a[1]) * 0.25];
+      L.fan([[px, py], [a[0], a[1]], [a[0] + (mid[0] - a[0]) * 0.5, a[1] - (py - a[1]) * 0.22], mid, [b[0] + (mid[0] - b[0]) * 0.5, b[1] - (py - b[1]) * 0.22], [b[0], b[1]]], NAT.cloud);
+    }
+    L.dash(xs.map((xx, i) => [xx, ys[i] - 0.05 * L.view]), false, L.stitchColor(col), 0.9, 0.7);
+    L.build(); return L;
+  };
+  mountain(-92, 0.46, 0.26, '#6fa3a6', 0.92);
+  mountain(-72, 0.40, 0.22, '#58919a', 0.85);
+
+  // ---- 丘と森（奥から手前へ4層）----
+  const trees = (L, ridgeY, bottomY, gap, size, leaves, stitch) => {
+    const [x0, x1] = xRange(L);
+    for (let x = x0 + R(0, gap); x < x1; x += R(gap * 0.6, gap * 1.5)) {
+      if (rnd() < 0.12) continue;                                   // すき間
+      const y = ridgeY(x) - 0.1 * L.s, h = size * R(0.8, 1.35) * L.s;
+      const leaf = new T.Color(pick(leaves)), trunk = new T.Color(NAT.trunk), kind = rnd();
+      if (kind < 0.5) {                                              // もみの木（3段）
+        L.rect(x - 0.12 * h * 0.3, y, 0.24 * h * 0.3, h * 0.28, trunk);
+        const w = h * 0.34;
+        for (let t = 0; t < 3; t++) {
+          const yb = y + h * (0.16 + t * 0.26), tw = w * (1 - t * 0.22), th = h * 0.42;
+          L.tri(x - tw, yb, x + tw, yb, x, yb + th, leaf.clone().offsetHSL(0, 0, t * 0.012));
+          if (stitch) L.dash([[x - tw * 0.72, yb + th * 0.13], [x + tw * 0.72, yb + th * 0.13]], false, L.stitchColor(leaf), 0.35, 0.28);
+        }
+      } else if (kind < 0.85) {                                      // 丸い木
+        L.rect(x - h * 0.05, y, h * 0.1, h * 0.46, trunk);
+        const r = h * 0.3; L.circle(x, y + h * 0.62, r, leaf, 14);
+        if (stitch) { const ring = []; for (let i = 0; i < 18; i++) { const a = (i / 18) * Math.PI * 2; ring.push([x + Math.cos(a) * r * 0.78, y + h * 0.62 + Math.sin(a) * r * 0.78]); } L.dash(ring, true, L.stitchColor(leaf), 0.32, 0.26); }
+      } else {                                                       // 茂み
+        const r = h * 0.2; for (const dx of [-0.8, 0, 0.8]) L.circle(x + dx * r, y + r * (dx ? 0.7 : 1), r * (dx ? 0.8 : 1), leaf, 10);
+      }
+    }
+  };
+  const hill = (depth, frac, amp, gamma, colorHex, o = {}) => {
+    const L = Layer(depth, { gamma }); const [x0, x1] = xRange(L);
+    const base = yAt(L, frac), A = amp * L.view, p1 = R(0, 6), p2 = R(0, 6), f1 = R(0.7, 1.1) / L.view * 6, f2 = f1 * R(2.1, 2.9);
+    const ridgeY = (x) => base + A * (0.65 * Math.sin(x * f1 + p1) + 0.35 * Math.sin(x * f2 + p2));
+    const xs = [], ys = [], step = Math.max(0.7, 0.05 * L.view);
+    for (let x = x0; x <= x1; x += step) { xs.push(x); ys.push(ridgeY(x)); }
+    const bottom = base - L.view * 2.0, col = new T.Color(colorHex);
+    L.ridge(xs, ys, bottom, col);
+    if (o.trees) trees(L, ridgeY, bottom, o.gap, o.size, o.leaves || NAT.leaf, o.stitch);
+    L.dash(xs.map((xx, i) => [xx, ys[i] - 0.045 * L.view]), false, L.stitchColor(col), 0.6, 0.42);
+    if (o.flowers) {
+      for (let x = x0; x < x1; x += R(1.2, 2.6) * L.s) {
+        const y = ridgeY(x) - R(0.2, 1.4) * L.s, r = R(0.12, 0.2) * L.s, c = new T.Color(pick(NAT.flower));
+        for (let k = 0; k < 5; k++) { const a = (k / 5) * Math.PI * 2; L.circle(x + Math.cos(a) * r * 1.2, y + Math.sin(a) * r * 1.2, r * 0.8, c, 6); }
+        L.circle(x, y, r * 0.7, '#f2c443', 6);
+      }
+    }
+    L.build(); return L;
+  };
+  hill(-52, 0.34, 0.10, 0.80, NAT.hills[0], { trees: true, gap: 3.4, size: 2.3, leaves: ['#5f9a55', '#4f8a4a'], stitch: false });
+  hill(-34, 0.26, 0.09, 0.62, NAT.hills[1], { trees: true, gap: 3.2, size: 2.7, leaves: NAT.leaf, stitch: true });
+  hill(-22, 0.18, 0.08, 0.45, NAT.hills[2], { trees: true, gap: 3.0, size: 3.0, leaves: ['#3d7a48', '#4f8a4a'], stitch: true });
+  hill(-11, 0.07, 0.07, 0.25, NAT.hills[3], { flowers: true });
+
+  // ---- 浮かぶ花粉（カメラの周りを漂う）----
+  const DN = 60, dpos = new Float32Array(DN * 3), dseed = [];
+  for (let i = 0; i < DN; i++) dseed.push([rnd() * 40 - 20, rnd() * 24 - 12, -3 + rnd() * 5, rnd()]);
+  const dgeo = new T.BufferGeometry(); dgeo.setAttribute('position', new T.BufferAttribute(dpos, 3));
+  const dust = new T.Points(dgeo, K.mat.dust); dust.frustumCulled = false; root.add(dust);
+
+  let t = 0;
+  function update(dt, camera) {
+    t += dt;
+    const cx = camera ? camera.position.x : (bb.minX + bb.maxX) / 2, cy = camera ? camera.position.y : refY;
+    for (const L of layers) {
+      if (L.pin) L.group.position.set(cx, cy, L.depth);
+      else L.group.position.y = L.gamma * (cy - refY);
+    }
+    clouds.group.position.x = Math.sin(t * 0.03) * 10 + t * 0.0;
+    for (let i = 0; i < DN; i++) {
+      const d = dseed[i];
+      const x = ((d[0] + t * 0.25 * (0.5 + d[3])) % 40 + 40) % 40 - 20;
+      dpos[i * 3] = cx + x + Math.sin(t * 0.7 + i) * 0.3; dpos[i * 3 + 1] = cy + d[1] + Math.sin(t * 0.5 + i * 2.1) * 0.5; dpos[i * 3 + 2] = d[2];
+    }
+    dgeo.attributes.position.needsUpdate = true;
+  }
+  update(0, null);
+  return { object: root, update };
+}
+
+// おすすめの照明（game 側で使ってもよい）。影は既定オフ
+export function createLights(THREE) {
+  const g = new THREE.Group();
+  const hemi = new THREE.HemisphereLight('#bfe8e6', '#5a3a22', 1.6);
+  const key = new THREE.DirectionalLight('#ffe0b0', 2.0); key.position.set(-6, 10, 12);
+  const rim = new THREE.DirectionalLight('#7fd7ff', 0.8); rim.position.set(8, 4, -6);
+  g.add(hemi, key, rim);
+  return { object: g, key, hemi, rim };
+}
+
+// ---------------- 補助 ----------------
+export function courseBounds(course) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const add = (x, y) => { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; };
+  for (const p of course.parts || []) {
+    if (p.x1 != null) { add(p.x1, p.y1); add(p.x2, p.y2); } else if (p.x != null) add(p.x, p.y);
+  }
+  if (course.spawn) add(course.spawn.x, course.spawn.y);
+  if (!isFinite(minX)) { minX = -10; maxX = 10; minY = -5; maxY = 5; }
+  return { minX, maxX, minY, maxY };
+}
+function groundAt(course, x) {
+  let best = -Infinity;
+  for (const p of course.parts || []) {
+    if (p.type !== 'girder' && p.type !== 'conveyor') continue;
+    const a = Math.min(p.x1, p.x2), b = Math.max(p.x1, p.x2);
+    if (x < a || x > b || a === b) continue;
+    const y = p.y1 + ((x - p.x1) / (p.x2 - p.x1)) * (p.y2 - p.y1);
+    if (y > best) best = y;
+  }
+  return isFinite(best) ? best : 0;
+}
+function hashStr(s) { let h = 1; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 2147483646; return h + 1; }

@@ -1,0 +1,446 @@
+// ゼンマイ・キャリー ゲーム本体
+// startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
+import { createCartBody, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js';
+import { createRuntime } from './parts.js';
+import { createInput } from './input.js';
+import { createSfx } from './sfx.js';
+import { save } from './save.js';
+
+const STEP = 1 / 120;
+const G = 9.8;
+const MAX_TILT = 22 * Math.PI / 180;
+const BREAK_TIME = 1.2;
+const ROTATING = new Set(['seesaw', 'rotor', 'hammer', 'spikes']);
+
+export async function startGame({ canvas, ui, models, courses, THREE }) {
+  const COURSES = Array.isArray(courses) ? courses : (courses.COURSES || courses.default || []);
+
+  // ---- 描画 ----
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x12303a);
+  const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 400);
+  camera.position.set(0, 2, 16);
+  // 照明：デザインの createLights があればそれを使う（key を影の光源にする）
+  let hemi, sun;
+  const L = models.createLights ? safe(() => models.createLights(THREE)) : {};
+  if (L.object && L.key) { scene.add(L.object); sun = L.key; hemi = L.hemi; }
+  else {
+    hemi = new THREE.HemisphereLight(0xcfe8ff, 0x3a2a1a, 1.1);
+    sun = new THREE.DirectionalLight(0xffd9a0, 1.6);
+    sun.position.set(-6, 12, 10);
+  }
+  const sunOff = sun.position.clone();
+  if (models.SCENE_COLORS) {
+    const sc = models.SCENE_COLORS;
+    if (sc.background) scene.background = new THREE.Color(sc.background);
+    if (sc.fog) scene.fog = new THREE.Fog(sc.fog, sc.fogNear ?? 26, sc.fogFar ?? 70);
+  }
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 10, bottom: -10, near: 1, far: 50 });
+  if (!L.object) scene.add(hemi, sun);
+  scene.add(sun.target);
+
+  const resize = () => {
+    const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+  };
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- 設定 ----
+  const DEFAULTS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto' };
+  let settings = { ...DEFAULTS, ...(save.settings() || {}), ...safe(() => ui.getSettings && ui.getSettings()) };
+  const sfx = createSfx();
+  const applySettings = () => {
+    const vol = typeof settings.sound === 'boolean' ? (settings.sound ? 0.8 : 0) : (settings.sound ?? 0.8);
+    sfx.setVolume(vol);
+    renderer.shadowMap.enabled = !!settings.shadows;
+    sun.castShadow = !!settings.shadows;
+    const sh = !!settings.shadows;
+    for (const root of [cartVis && cartVis.object, G_ && G_.courseGroup]) {
+      if (root) root.traverse(o => { if (o.isMesh) { o.castShadow = sh; o.receiveShadow = sh; } });
+    }
+    scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
+  };
+  const input = createInput(ui, () => settings);
+  const isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  let gyroReported = false;
+
+  // ---- 台車 ----
+  const cartVis = models.createCart(THREE);
+  scene.add(cartVis.object);
+  const wl = cartVis.wheelL && cartVis.wheelL.position;
+  const body = createCartBody(wl ? { wheelX: Math.abs(wl.x) || 0.55, wheelY: wl.y } : {});
+
+  // ---- 状態 ----
+  const G_ = {
+    course: null, runtimes: [], colliders: [], hazards: [], parts: [], courseGroup: null, bg: null,
+    state: 'menu', // menu | play | broken | clear | paused
+    time: 0, simTime: 0, bolts: 0, boltsTotal: 0, breaks: 0, goldgear: false,
+    respawn: { x: 0, y: 0 }, cpIndex: -1, stateTimer: 0, grace: 0,
+    gravAngle: 0, signNear: new Set(), lastImpact: 0, air: 0,
+    camX: 0, camY: 0, camLook: 0, hudT: 0, pausedFrom: null,
+  };
+
+  applySettings();
+
+  function safe(f) { try { return f() || {}; } catch (e) { return {}; } }
+
+  function disposeCourse() {
+    if (G_.courseGroup) {
+      scene.remove(G_.courseGroup);
+      G_.courseGroup.traverse(o => {
+        if (o.geometry && !o.geometry.userData?.shared) o.geometry.dispose?.();
+      });
+    }
+    if (G_.bg) scene.remove(G_.bg.object);
+    G_.courseGroup = null; G_.bg = null;
+  }
+
+  function buildCourse(course) {
+    disposeCourse();
+    G_.course = course;
+    const group = new THREE.Group();
+    G_.runtimes = []; G_.colliders = []; G_.hazards = []; G_.parts = [];
+    // まとめ描画（1ドローコール）があれば girder と bolt はそちらで描く
+    const girderBatch = models.createGirderBatch ? safe(() => models.createGirderBatch(THREE, course.parts)) : {};
+    if (girderBatch.object) group.add(girderBatch.object);
+    const boltBatch = models.createBoltBatch ? safe(() => models.createBoltBatch(THREE, course.parts)) : {};
+    if (boltBatch.object) group.add(boltBatch.object);
+    G_.boltBatch = boltBatch.object ? boltBatch : null;
+    let boltIdx = 0;
+    for (const part of course.parts) {
+      const rt = createRuntime(part);
+      G_.runtimes.push(rt);
+      G_.colliders.push(...rt.colliders);
+      G_.hazards.push(...rt.hazards);
+      let vis = null;
+      if (part.type === 'bolt' && G_.boltBatch) rt.batchIndex = boltIdx++;
+      const batched = (part.type === 'girder' && girderBatch.object) || (part.type === 'bolt' && G_.boltBatch);
+      if (!batched) { try { vis = models.createPart(THREE, part); } catch (e) { console.warn('createPart 失敗', part.type, e); } }
+      const wrap = new THREE.Group();
+      let inner = null;
+      if (vis && vis.object) {
+        inner = vis.object;
+        if (!vis.update && ROTATING.has(part.type)) {
+          // update が無い回転系：軸 (x,y) を中心に回す
+          wrap.position.set(part.x, part.y, 0);
+          inner.position.x -= part.x; inner.position.y -= part.y;
+        }
+        wrap.add(inner);
+        group.add(wrap);
+      }
+      G_.parts.push({ rt, vis, wrap, hideT: -1 });
+    }
+    G_.boltsTotal = course.parts.filter(p => p.type === 'bolt').length;
+    G_.courseGroup = group;
+    scene.add(group);
+    try { G_.bg = models.createBackground(THREE, course); if (G_.bg && G_.bg.object) scene.add(G_.bg.object); } catch (e) { console.warn('createBackground 失敗', e); G_.bg = null; }
+    applySettings();
+  }
+
+  function placeCart(x, y) {
+    Object.assign(body, { x, y: y + 0.55, a: 0, vx: 0, vy: 0, w: 0, spinRate: 0 });
+    G_.grace = 0.4;
+    G_.air = 0;
+  }
+
+  function startCourse(id) {
+    const course = COURSES.find(c => c.id === id) || COURSES[0];
+    if (!course) return;
+    buildCourse(course);
+    G_.time = 0; G_.simTime = 0; G_.bolts = 0; G_.breaks = 0; G_.goldgear = false; G_.cpIndex = -1;
+    G_.respawn = { x: course.spawn.x, y: course.spawn.y };
+    G_.signNear.clear();
+    placeCart(G_.respawn.x, G_.respawn.y);
+    safe(() => cartVis.reset());
+    G_.camX = body.x; G_.camY = body.y + 1; G_.camLook = 0;
+    input.tilt = 0; input.gyro.base = null; // 開始時の姿勢を基準に
+    G_.state = 'play';
+    ui.showScreen('hud');
+    updateHUD(true);
+    ui.toast && ui.toast(course.name);
+    if (ui.countdown) {
+      G_.state = 'ready';
+      const token = G_.startToken = {};
+      Promise.resolve(ui.countdown(3)).then(() => { if (G_.startToken === token && G_.state === 'ready') G_.state = 'play'; });
+    }
+  }
+
+  function respawn() {
+    for (const p of G_.parts) if (p.rt.type === 'crumble' || p.rt.type === 'launcher') p.rt.reset();
+    placeCart(G_.respawn.x, G_.respawn.y);
+    safe(() => cartVis.reset());
+    G_.state = 'play';
+    sfx.play('respawn');
+  }
+
+  function breakCart(reason) {
+    if (G_.state !== 'play') return;
+    G_.state = 'broken'; G_.stateTimer = BREAK_TIME;
+    G_.breaks++;
+    G_.lastBreak = reason;
+    safe(() => cartVis.breakApart());
+    ui.flash && ui.flash('break');
+    sfx.play('break');
+    sfx.setRoll(0, false);
+    updateHUD(true);
+  }
+
+  function finishCourse() {
+    G_.state = 'clear'; G_.stateTimer = 1.4;
+    sfx.play('goal');
+    sfx.setRoll(0, false);
+  }
+
+  function showResult() {
+    const c = G_.course;
+    const t = Math.round(G_.time * 100) / 100;
+    const par = c.par || { gold: 90, silver: 120 };
+    const medal = t <= par.gold ? 'gold' : t <= par.silver ? 'silver' : 'bronze';
+    const timeBonus = Math.max(0, Math.round((par.silver - t) * 5));
+    const score = G_.bolts * 10 + (G_.goldgear ? 200 : 0) + (G_.breaks === 0 ? 300 : 0) + timeBonus;
+    const newBest = save.record(c.id, { time: t, score, medal });
+    const idx = COURSES.indexOf(c);
+    if (COURSES[idx + 1]) save.unlock(COURSES[idx + 1].id);
+    G_.state = 'menu';
+    const r = { time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, score, medal, newBest, timeBonus };
+    G_.lastResult = r;
+    pushCourses();
+    ui.showResult(r);
+    ui.showScreen('result');
+  }
+
+  function pushCourses() {
+    const best = save.best(), un = save.unlocked();
+    ui.setCourses(COURSES.map((c, i) => ({ id: c.id, name: c.name, unlocked: i === 0 || un.includes(c.id), best: best[c.id] || null })));
+  }
+
+  function updateHUD(force) {
+    if (!force && G_.hudT > 0) return;
+    G_.hudT = 0.1;
+    ui.setHUD({ time: G_.time, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear });
+  }
+
+  function pause() {
+    if (G_.state !== 'play' && G_.state !== 'broken' && G_.state !== 'ready') return;
+    G_.pausedFrom = G_.state; G_.state = 'paused';
+    sfx.setRoll(0, false);
+    ui.showScreen('pause');
+  }
+  function resume() {
+    if (G_.state !== 'paused') return;
+    G_.state = (G_.pausedFrom === 'ready' ? 'play' : G_.pausedFrom) || 'play';
+    input.clearKeys();
+    ui.showScreen('hud');
+  }
+
+  // ---- 1ステップの物理と判定 ----
+  function simStep(dt) {
+    G_.simTime += dt;
+    const ctx = { a: input.a, b: input.b, time: G_.simTime, sfx, cart: body };
+    for (const rt of G_.runtimes) rt.update(dt, ctx);
+    if (G_.state !== 'play') return;
+
+    G_.time += dt;
+    G_.grace -= dt;
+    const ang = input.tilt * MAX_TILT;
+    G_.gravAngle = ang;
+    const world = { colliders: G_.colliders, gx: G * Math.sin(ang), gy: -G * Math.cos(ang), ax: 0, ay: 0 };
+    for (const rt of G_.runtimes) {
+      if (!rt.force) continue;
+      const f = rt.force(body.x, body.y);
+      if (f) { world.ax += f.x; world.ay += f.y; }
+    }
+    const wasAir = !body.grounded;
+    const r = stepCart(body, world, dt);
+    G_.lastImpact = r.impact;
+
+    // 崩れる足場：車輪が乗ったら作動
+    for (const col of r.wheelCols) if (col.owner && col.owner.touch) col.owner.touch(ctx);
+    if (body.grounded) { if (wasAir && G_.air > 0.15) sfx.play('land', r.impact); G_.air = 0; } else G_.air += dt;
+
+    // 破損判定
+    if (G_.grace <= 0) {
+      if (r.impact > BREAK_SPEED) return breakCart('impact');
+      if (r.bodyHit) {
+        const ux = -Math.sin(body.a), uy = Math.cos(body.a);
+        const gl = Math.hypot(world.gx, world.gy);
+        const dot = (ux * -world.gx + uy * -world.gy) / gl;
+        if (Math.acos(Math.max(-1, Math.min(1, dot))) > 110 * Math.PI / 180) return breakCart('flip');
+      }
+    }
+    if (hitsHazard(body, G_.hazards)) return breakCart('hazard');
+    if (body.y < (G_.course.killY ?? -10)) return breakCart('fall');
+
+    // 取得物・チェックポイント・ゴール・看板
+    for (const p of G_.parts) {
+      const rt = p.rt;
+      if (!rt.trigger) continue;
+      const hit = rt.trigger(body.x, body.y);
+      switch (rt.type) {
+        case 'bolt':
+          if (hit) {
+            rt.state.collected = true; G_.bolts++; sfx.play('bolt'); updateHUD(true);
+            if (rt.batchIndex != null) G_.boltBatch.collect(rt.batchIndex); else p.hideT = 0.35;
+          }
+          break;
+        case 'goldgear':
+          if (hit) { rt.state.collected = true; G_.goldgear = true; sfx.play('gold'); p.hideT = 0.35; ui.toast && ui.toast('黄金の歯車を見つけた！'); }
+          break;
+        case 'checkpoint': {
+          const i = G_.runtimes.indexOf(rt);
+          if (hit && !rt.state.active) {
+            rt.state.active = true; G_.respawn = { x: rt.part.x, y: rt.part.y }; G_.cpIndex = i;
+            sfx.play('checkpoint'); ui.toast && ui.toast('チェックポイント'); ui.flash && ui.flash('check');
+          }
+          break;
+        }
+        case 'goal':
+          if (hit) return finishCourse();
+          break;
+        case 'sign': {
+          if (hit && !G_.signNear.has(rt)) { G_.signNear.add(rt); ui.toast && ui.toast(rt.part.text); }
+          if (!hit) G_.signNear.delete(rt);
+          break;
+        }
+      }
+    }
+  }
+
+  // ---- 見た目の更新 ----
+  function render(dt) {
+    // 台車
+    const o = cartVis.object;
+    o.position.set(body.x, body.y, 0);
+    o.rotation.z = body.a;
+    if (cartVis.wheelL) cartVis.wheelL.rotation.z = body.spinL;
+    if (cartVis.wheelR) cartVis.wheelR.rotation.z = body.spinR;
+    const speed = Math.hypot(body.vx, body.vy);
+    const st = G_.state === 'broken' ? 'panic' : G_.state === 'clear' ? 'cheer' : !body.grounded ? 'air' : speed > 0.3 ? 'roll' : 'idle';
+    safe(() => cartVis.update(dt, { tilt: input.tilt, speed, airborne: !body.grounded, state: st }));
+    if (G_.state === 'play') sfx.setRoll(speed, body.grounded);
+
+    // 仕掛け
+    for (const p of G_.parts) {
+      const s = p.rt.state;
+      if (p.vis && p.vis.update) { safe(() => p.vis.update(dt, s)); }
+      else if (p.vis) {
+        if (ROTATING.has(p.rt.type)) p.wrap.rotation.z = s.angle;
+        else p.wrap.position.set(s.offset.x, s.offset.y, 0);
+      }
+      if (p.hideT > 0) { p.hideT -= dt; if (p.hideT <= 0) p.wrap.visible = false; }
+    }
+
+    // カメラ：先読み追従＋重力と同じだけロール
+    const look = Math.max(-3, Math.min(3, body.vx * 0.45));
+    G_.camLook += (look - G_.camLook) * (1 - Math.exp(-dt * 2));
+    const tx = body.x + G_.camLook, ty = body.y + 1.2 + Math.max(-1.5, Math.min(1.5, body.vy * 0.12));
+    const k = 1 - Math.exp(-dt * 5);
+    G_.camX += (tx - G_.camX) * k; G_.camY += (ty - G_.camY) * k;
+    const dist = camera.aspect < 1 ? 15 / Math.pow(camera.aspect, 0.75) : 15;
+    camera.position.set(G_.camX, G_.camY + 0.8, dist);
+    camera.rotation.set(-0.05, 0, input.tilt * MAX_TILT);
+    sun.position.set(G_.camX + sunOff.x, G_.camY + sunOff.y, sunOff.z);
+    sun.target.position.set(G_.camX, G_.camY, 0);
+    if (G_.boltBatch) safe(() => G_.boltBatch.update(dt));
+    if (G_.bg && G_.bg.update) safe(() => G_.bg.update(dt, camera));
+
+    renderer.render(scene, camera);
+  }
+
+  // ---- ループ ----
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    input.update(dt);
+    // 許可不要の端末でセンサーが届いたら UI に伝える（スワイプ用パッドを隠す）
+    if (!gyroReported && input.gyro.active && ui.setGyroStatus) { gyroReported = true; ui.setGyroStatus('granted'); }
+    // いったん届いたセンサーが2.5秒以上止まったら（枠の制限など）スワイプ傾きに切り替える
+    if (input.gyro.active && !G_.gyroLost && G_.state === 'play' && performance.now() - input.gyro.lastEvent > 2500 && ui.setGyroStatus) {
+      G_.gyroLost = true; ui.setGyroStatus('unsupported');
+    } else if (G_.gyroLost && performance.now() - input.gyro.lastEvent < 500) { G_.gyroLost = false; ui.setGyroStatus && ui.setGyroStatus('granted'); }
+    if (G_.state === 'play' || G_.state === 'ready') ui.setHUD({ tilt: input.tilt });
+    const ev = input.consume();
+    if (ev.pause) { if (G_.state === 'paused') resume(); else pause(); }
+    if (ev.retry && (G_.state === 'play' || G_.state === 'paused')) { ui.showScreen('hud'); G_.state = 'play'; respawn(); }
+
+    if (G_.state !== 'paused' && G_.state !== 'menu') {
+      acc += dt;
+      let n = 0;
+      while (acc >= STEP && n < 8) { simStep(STEP); acc -= STEP; n++; }
+      if (n === 8) acc = 0;
+      if (G_.state === 'broken') { G_.stateTimer -= dt; if (G_.stateTimer <= 0) respawn(); }
+      if (G_.state === 'clear') { G_.stateTimer -= dt; if (G_.stateTimer <= 0) showResult(); }
+      G_.hudT -= dt;
+      if (G_.state === 'play') updateHUD(false);
+    } else acc = 0;
+    render(G_.state === 'paused' ? 0 : dt);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  function enterFullscreen() {
+    const el = document.documentElement;
+    const f = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!f) return 'unsupported';
+    try {
+      const r = f.call(el, { navigationUI: 'hide' });
+      Promise.resolve(r).then(() => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) { /* 無視 */ } }).catch(() => {});
+      return 'ok';
+    } catch (e) { return 'unsupported'; }
+  }
+  function exitFullscreen() {
+    try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) { /* 無視 */ }
+    return 'ok';
+  }
+
+  // ---- UI から呼ばれるもの ----
+  const handlers = {
+    onStart: (id) => { sfx.unlock(); if (isTouch) enterFullscreen(); startCourse(id); },
+    // 全画面（ユーザー操作の中で呼ぶ）。'ok' | 'unsupported'。iPhone の Safari は API が無いので 'unsupported'
+    onFullscreen: () => (document.fullscreenElement || document.webkitFullscreenElement) ? exitFullscreen() : enterFullscreen(),
+    onResume: () => resume(),
+    onRetry: () => { if (!G_.course) return; ui.showScreen('hud'); G_.state = 'play'; respawn(); },
+    onRestartCourse: () => { if (G_.course) startCourse(G_.course.id); },
+    onQuit: () => { G_.state = 'menu'; sfx.setRoll(0, false); pushCourses(); ui.showScreen('select'); },
+    onSettings: (s) => { settings = { ...settings, ...s }; save.setSettings(settings); applySettings(); },
+    // ボタン押下の中で同期的に呼ぶこと（iOS の許可ダイアログ）
+    // 戻り値は 'granted'|'denied'|'unsupported' の Promise（UI が表示とスワイプ切替に使う）
+    onRequestGyro: () => {
+      sfx.unlock();
+      return input.requestGyro().then(ok => {
+        gyroReported = true;
+        if (ok) return 'granted';
+        const why = input.gyro.reason;
+        const msg = {
+          denied: '傾きセンサーが許可されませんでした。スワイプで傾けます（Safariの設定→サイトの設定→モーションと方向、で許可できます）',
+          blocked: 'この画面の中では許可ダイアログを出せません。スワイプで傾けます。ブラウザで直接開くとセンサーが使えることがあります',
+          'no-events': 'センサーの値が届きません（埋め込み枠が遮断している可能性）。スワイプで傾けます',
+          'no-api': 'この端末・ブラウザは傾きセンサーに対応していません。スワイプで傾けます',
+        }[why];
+        if (msg && ui.toast) ui.toast(msg, 5000);
+        G_.gyroReason = why;
+        return why === 'denied' ? 'denied' : 'unsupported';
+      });
+    },
+    onRecenter: () => { input.recenter(); },
+    onPause: () => pause(),
+  };
+
+  pushCourses();
+  ui.showScreen('title');
+
+  const debug = {
+    G: G_, body, input, renderer, scene,
+    setTilt: (v) => { input.override = v; },
+    press: (a, b) => { input.forceA = a; input.forceB = b; },
+    teleport: (x, y) => placeCart(x, y),
+    step: (n = 1) => { for (let i = 0; i < n; i++) simStep(STEP); },
+  };
+  return { handlers, debug };
+}

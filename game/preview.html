@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>ゼンマイ・キャリー ゲーム本体プレビュー</title>
+<link rel="stylesheet" href="../ui/ui.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #12303a; touch-action: none; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #ui-root { position: fixed; inset: 0; }
+  #err { position: fixed; left: 8px; bottom: 8px; color: #ffb4a0; font: 12px monospace; white-space: pre-wrap; z-index: 999; pointer-events: none; }
+  #src { position: fixed; right: 8px; bottom: 4px; color: #ffffff66; font: 11px sans-serif; z-index: 998; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="ui-root"></div>
+<div id="err"></div>
+<div id="src"></div>
+<script type="module">
+// デザイン・UI の本番ファイルがあればそれを、無い・壊れている時は game/dummy を使う。
+// ?dummy=1 で常にダミー、?course=c2 で直接そのコースから。
+import * as THREE from 'three';
+import { startGame } from './main.js';
+const err = document.getElementById('err');
+window.addEventListener('error', e => { err.textContent += e.message + '\n'; });
+const q = new URLSearchParams(location.search);
+const forceDummy = q.has('dummy');
+const load = async (real, dummy, check) => {
+  if (!forceDummy) {
+    try { const m = await import(real); if (!check || check(m)) return [m, 'design']; } catch (e) { console.warn(real, e); }
+  }
+  return [await import(dummy), 'dummy'];
+};
+try {
+  const [models, ms] = await load('../design/models.js', './dummy/models.js', m => m.createCart && m.createPart);
+  const [courses, cs] = await load('../design/courses.js', './dummy/courses.js', m => Array.isArray(m.COURSES) && m.COURSES.length);
+  document.getElementById('src').textContent = `models:${ms} courses:${cs}`;
+  const { initUI } = await import('../ui/ui.js');
+  const handlers = {};
+  const ui = initUI(document.getElementById('ui-root'), handlers, {});
+  const game = await startGame({ canvas: document.getElementById('game'), ui, models, courses: courses.COURSES, THREE });
+  Object.assign(handlers, game.handlers);
+  window.game = game; window.ui = ui;
+  if (q.get('course')) { ui.showScreen('hud'); game.handlers.onStart(q.get('course')); }
+} catch (e) { err.textContent += (e.stack || e) + '\n'; console.error(e); }
+</script>
+</body>
+</html>

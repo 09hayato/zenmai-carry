@@ -1,0 +1,680 @@
+// ゼンマイ・キャリー UI  v1.0
+// 使い方: const ui = initUI(root, handlers, opts)
+//   root     : UI を入れる要素（position:relative か全画面の要素）
+//   handlers : { onStart(courseId), onResume(), onRetry(), onRestartCourse(), onQuit(),
+//                onSettings(settings), onRequestGyro(), onRecenter(), onPause() }
+//              参照のまま持ち、呼ぶ時に読む（startGame の戻り値を後から Object.assign してよい）。
+//              onRequestGyro はボタン押下の中で同期的に呼ぶので、iOS の requestPermission はそこで呼べる。
+//              戻り値に 'granted'|'denied'|'unsupported'（または その Promise）を返すと表示に反映する。
+//              handler が無い時は UI が自分で requestPermission を呼ぶ。
+//   opts     : { solo:bool（3D背景なしでタイトル等を設計図背景で描く）, lockPage:bool=true（スクロール・ズーム抑止）,
+//                title, version }
+// 画面: 'title'|'select'|'hud'|'pause'|'result'|'settings'|'help'
+//   画面内のボタンは UI が自分で画面を切り替えてから handler を呼ぶ（例：コースを押す→'hud' にして onStart）。
+//   キー（Esc/P/R など）はゲーム側が受けて showScreen を呼ぶ。UI は設定・遊び方の Esc（戻る）だけ扱う。
+// ui.input = { tilt:-1..1, a:bool, b:bool } … タッチ（スワイプ／長押し傾き・A/B ボタン）を UI が書き込む。
+
+import { feltOverlay, feltScene } from './felt.js';
+
+const SAVE_KEY = 'zenmai.v1.settings';
+const DEFAULT_SETTINGS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto', autoFullscreen: true };
+const DEFAULT_DESC = {
+  c1: '傾きとリフト、バネをおぼえる最初の部屋。',
+  c2: 'ベルト、シーソー、送風口、崩れる足場。',
+  c3: '回る歯車と振り子ハンマー。すべての仕掛けが待つ。',
+};
+
+export function initUI(root, handlers = {}, opts = {}) {
+  const H = handlers;
+  const call = (name, ...a) => { try { return H[name]?.(...a); } catch (e) { console.error(`[ui] ${name}`, e); } };
+
+  // ---------- 設定 ----------
+  const settings = { ...DEFAULT_SETTINGS };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch {}
+  sanitize(settings);
+  const saveSettings = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(settings)); } catch {} };
+
+  // ---------- DOM ----------
+  const el = document.createElement('div');
+  el.className = 'zc-root';
+  el.innerHTML = TEMPLATE(opts.title || 'ゼンマイ・キャリー', opts.version || '');
+  try { el.style.setProperty('--zc-fiber', `url(${feltOverlay(192).toDataURL()})`); } catch {}
+  root.appendChild(el);
+  const $ = s => el.querySelector(s);
+  const $$ = s => [...el.querySelectorAll(s)];
+  // 自然のフェルト背景（solo 時。3D 背景がある時は薄いベールだけ）
+  if (opts.solo) {
+    try { el.style.setProperty('--zc-scene', `url(${feltScene({ w: 1280, h: 720 }).toDataURL('image/jpeg', 0.82)})`); } catch {}
+    $$('[data-s=title],[data-s=select]').forEach(s => s.classList.add('zc-nature'));
+  } else $$('[data-s=title],[data-s=select]').forEach(s => s.classList.add('zc-veil'));
+
+  // ---------- 入力（タッチ） ----------
+  const input = { tilt: 0, a: false, b: false };
+  let touchMode = isTouchDevice();
+  let touchForced = null; // setTouchVisible で上書き
+  let gyroState = 'unknown'; // 'granted'|'denied'|'unsupported'|'unknown'
+  const applyTouchClass = () => el.classList.toggle('touch', touchForced ?? touchMode);
+  applyTouchClass();
+  window.addEventListener('touchstart', () => { if (!touchMode) { touchMode = true; applyTouchClass(); refreshGyroUI(); } }, { passive: true, once: true });
+
+  // ---------- 画面切替 ----------
+  let current = null, backTo = 'title';
+  const INGAME = ['hud', 'pause'];
+  function showScreen(name) {
+    if (name === 'settings' || name === 'help') {
+      if (current !== 'settings' && current !== 'help') backTo = current || 'title';
+    }
+    current = name;
+    for (const s of $$('.zc-screen')) s.classList.toggle('on', s.dataset.s === name);
+    // ポーズ・結果・設定・遊び方は HUD の上に重ねる
+    const overHud = ['pause', 'result'].includes(name) || ((name === 'settings' || name === 'help') && INGAME.includes(backTo));
+    $('[data-s=hud]').classList.toggle('on', name === 'hud' || overHud);
+    el.classList.toggle('ingame', name === 'hud' || overHud);
+    updatePad();
+    if (name !== 'hud') resetInput();
+    if (name === 'hud' && padEnabled()) flashHint();
+    if (name === 'settings') renderSettings();
+    if (name === 'pause') $('[data-k=pstat]').textContent = `${fmtTime(hudState.time)} ・ ボルト ${hudState.bolts}/${hudState.boltsTotal} ・ こわれた ${hudState.breaks}回`;
+    const first = el.querySelector(`.zc-screen.on[data-s="${name}"] .zc-btn:not([disabled])`);
+    if (first && !(touchForced ?? touchMode)) first.focus({ preventScroll: true });
+  }
+  const go = (screen, handler, ...a) => { showScreen(screen); if (handler) return call(handler, ...a); };
+
+  // クリック（data-act）
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]');
+    if (!b || !el.contains(b)) return;
+    const act = b.dataset.act;
+    switch (act) {
+      case 'play': go('select'); break;
+      case 'help': go('help'); break;
+      case 'settings': go('settings'); break;
+      case 'back': go(backTo); break;
+      case 'toTitle': go('title'); break;
+      case 'pause': go('pause', 'onPause'); break;
+      case 'fs': toggleFullscreen(); break;
+      case 'resume': go('hud', 'onResume'); break;
+      case 'retry': go('hud', 'onRetry'); break;
+      case 'restart': go('hud', 'onRestartCourse'); break;
+      case 'quit': go('select', 'onQuit'); break;
+      case 'recenter': call('onRecenter'); toast('いまの持ち方を「水平」にしました'); break;
+      case 'gyro': requestGyro(); break;
+      case 'next': if (nextId) go('hud', 'onStart', nextId); break;
+      case 'rotok': el.classList.add('rot-ok'); break;
+      case 'course': {
+        const c = courses.find(c => c.id === b.dataset.id);
+        if (!c) break;
+        if (!c.unlocked) { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); toast('前のコースをクリアすると遊べます'); break; }
+        lastCourse = c.id; go('hud', 'onStart', c.id); break;
+      }
+    }
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && (current === 'settings' || current === 'help')) { e.preventDefault(); e.stopPropagation(); go(backTo); }
+  }, true);
+
+  // ---------- コース選択 ----------
+  let courses = [], lastCourse = null, nextId = null;
+  function setCourses(list) {
+    courses = (list || []).map(c => ({ ...c }));
+    $('.zc-cards').innerHTML = courses.map((c, i) => {
+      const b = c.best || {};
+      const best = b.time != null
+        ? `<div class="m">${medalSVG(b.medal)}</div><div>ベスト <b>${fmtTime(b.time)}</b><br>最高 <b>${(b.score ?? 0).toLocaleString()}</b> 点</div>`
+        : `<div class="m none">${medalSVG(null)}</div><div class="none">まだ記録がありません</div>`;
+      return `<button class="zc-card ${c.unlocked ? '' : 'locked'}" data-act="course" data-id="${esc(c.id)}">
+        <div class="art">${courseArt(i)}<div class="num">${i + 1}</div></div>
+        <div class="body"><div class="name">${esc(c.name)}</div><div class="desc">${esc(c.desc ?? DEFAULT_DESC[c.id] ?? '')}</div>
+        <div class="best">${best}</div></div>
+        <div class="lock">${ICON.lock}<span>前のコースをクリアで解放</span></div></button>`;
+    }).join('');
+  }
+
+  // ---------- HUD ----------
+  const hudState = { time: 0, bolts: 0, boltsTotal: 0, breaks: 0, goldgear: false, tilt: null };
+  const hTime = $('[data-k=time]'), hBolts = $('[data-k=bolts]'), hBreaks = $('[data-k=breaks]'), hGG = $('.zc-gg'), needle = $('.zc-tilt .needle');
+  let shown = {};
+  function setHUD(h = {}) {
+    Object.assign(hudState, h);
+    const t = fmtTime(hudState.time);
+    if (shown.t !== t) hTime.textContent = shown.t = t;
+    const b = `${hudState.bolts}<small>/${hudState.boltsTotal}</small>`;
+    if (shown.b !== b) { if (shown.bn != null && hudState.bolts > shown.bn) bump(hBolts.parentElement); hBolts.innerHTML = shown.b = b; shown.bn = hudState.bolts; }
+    if (shown.k !== hudState.breaks) { if (shown.k != null && hudState.breaks > shown.k) bump(hBreaks.parentElement); hBreaks.textContent = shown.k = hudState.breaks; }
+    if (shown.g !== !!hudState.goldgear) { shown.g = !!hudState.goldgear; hGG.classList.toggle('got', shown.g); }
+  }
+  function bump(p) { p.classList.remove('bump'); void p.offsetWidth; p.classList.add('bump'); }
+  // 傾きメーターは毎フレーム更新（hud.tilt が無ければ ui.input.tilt）
+  let lastNeedle = null;
+  (function loop() {
+    const t = hudState.tilt ?? input.tilt;
+    const deg = Math.max(-1, Math.min(1, t || 0)) * 60;
+    if (current === 'hud' && Math.abs(deg - (lastNeedle ?? 999)) > 0.3) { needle.setAttribute('transform', `rotate(${deg.toFixed(1)} 85 80)`); lastNeedle = deg; }
+    requestAnimationFrame(loop);
+  })();
+
+  // ---------- トースト・演出 ----------
+  let toastTimer = 0;
+  function toast(text, ms = 1800) {
+    const t = $('.zc-toast'); t.textContent = text; t.classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), ms);
+  }
+  function flash(kind = 'break') { const f = $('.zc-flash'); f.className = 'zc-flash'; void f.offsetWidth; f.classList.add(kind); }
+  function countdown(n = 3) {
+    const box = $('.zc-count');
+    return new Promise(res => {
+      let i = n;
+      const step = () => {
+        box.innerHTML = `<span>${i > 0 ? i : 'スタート!'}</span>`;
+        if (i <= 0) { setTimeout(() => { box.innerHTML = ''; }, 800); res(); return; }
+        i--; setTimeout(step, 700);
+      };
+      step();
+    });
+  }
+
+  // ---------- 結果（メダル演出） ----------
+  let resultTimers = [];
+  function showResult(r = {}) {
+    resultTimers.forEach(clearTimeout); resultTimers = [];
+    const medal = r.medal || null;
+    const idx = courses.findIndex(c => c.id === lastCourse);
+    const nx = idx >= 0 ? courses[idx + 1] : null;
+    nextId = nx ? nx.id : null;
+    const p = $('[data-s=result] .zc-panel');
+    p.innerHTML = `
+      <h2>ゴール！</h2>
+      <div class="zc-medal">
+        <div class="rays">${raysSVG(medal)}</div>
+        <div class="disc">${medalSVG(medal)}</div>
+        <div class="zc-sparks">${Array.from({ length: 12 }, (_, i) => { const a = i / 12 * Math.PI * 2, d = 80 + (i % 3) * 16; return `<i style="--x:${(Math.cos(a) * d).toFixed(0)}px;--y:${(Math.sin(a) * d).toFixed(0)}px;animation-delay:${(0.75 + (i % 4) * 0.04).toFixed(2)}s"></i>`; }).join('')}</div>
+        <div class="label">${{ gold: '金のゼンマイ', silver: '銀のゼンマイ', bronze: '銅のゼンマイ' }[medal] || '完走'}</div>
+      </div>
+      <div class="zc-rows">
+        <div class="zc-row"><span class="ic">${ICON.clock}</span>タイム<span class="v">${fmtTime(r.time)}</span></div>
+        <div class="zc-row"><span class="ic">${ICON.bolt}</span>ボルト<span class="v">${r.bolts ?? 0}<small style="font-size:14px;opacity:.6"> / ${r.boltsTotal ?? 0}</small></span></div>
+        <div class="zc-row"><span class="ic">${ICON.crack}</span>こわれた回数${(r.breaks ?? 0) === 0 ? '<span class="tag">ノーミス</span>' : ''}<span class="v">${r.breaks ?? 0}</span></div>
+        <div class="zc-row"><span class="ic">${ICON.goldgear}</span>黄金の歯車<span class="v">${r.goldgear ? '見つけた！' : '―'}</span></div>
+        <div class="zc-row total">合計<span class="v" data-k="score">0</span><small style="font-weight:900;margin-left:2px">点</small></div>
+      </div>
+      <div class="zc-newbest">${r.newBest ? '新記録！' : ''}</div>
+      <div class="zc-btns row">
+        <button class="zc-btn" data-act="restart">${ICON.redo}もう一度</button>
+        ${nextId ? `<button class="zc-btn" data-act="next" ${nx.unlocked === false && !medal ? 'disabled' : ''}>次のコース${ICON.arrow}</button>` : ''}
+        <button class="zc-btn sub" data-act="quit">コース選択</button>
+      </div>
+      <div class="zc-skip">タップで早送り</div>`;
+    showScreen('result');
+    const rows = [...p.querySelectorAll('.zc-row')];
+    const scoreEl = p.querySelector('[data-k=score]');
+    const total = r.score ?? 0;
+    let done = false;
+    const finish = () => {
+      if (done) return; done = true;
+      resultTimers.forEach(clearTimeout);
+      rows.forEach(x => x.classList.add('on'));
+      scoreEl.textContent = total.toLocaleString();
+      p.querySelector('.zc-medal').classList.add('show');
+      if (r.newBest) p.querySelector('.zc-newbest').classList.add('on');
+      p.querySelector('.zc-btns').classList.add('on');
+      p.querySelector('.zc-skip').style.visibility = 'hidden';
+      const first = p.querySelector('.zc-btns .zc-btn:not([disabled])');
+      if (first && !(touchForced ?? touchMode)) first.focus({ preventScroll: true });
+    };
+    rows.forEach((x, i) => resultTimers.push(setTimeout(() => x.classList.add('on'), 450 + i * 280)));
+    // 合計のカウントアップ
+    const t0 = 450 + rows.length * 280;
+    resultTimers.push(setTimeout(() => {
+      const start = performance.now(), dur = 700;
+      const tick = now => {
+        if (done) return;
+        const k = Math.min(1, (now - start) / dur);
+        scoreEl.textContent = Math.round(total * (1 - Math.pow(1 - k, 3))).toLocaleString();
+        if (k < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }, t0 - 280));
+    resultTimers.push(setTimeout(() => { if (done) return; p.querySelector('.zc-medal').classList.add('show'); }, t0 + 300));
+    resultTimers.push(setTimeout(finish, t0 + 1600));
+    p.onpointerdown = e => { if (!e.target.closest('.zc-btn')) finish(); };
+  }
+
+  // ---------- 設定 ----------
+  function renderSettings() {
+    const box = $('.zc-set');
+    const seg = (key, opts2) => `<div class="zc-seg" data-seg="${key}">${opts2.map(([v, l]) => `<button data-v="${v}" class="${settings[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    const range = (key, min, max, step, fmt) => `<div class="zc-range"><input type="range" data-range="${key}" min="${min}" max="${max}" step="${step}" value="${settings[key]}"><output>${fmt(settings[key])}</output></div>`;
+    const tog = key => `<button class="zc-tog ${settings[key] ? 'on' : ''}" data-tog="${key}" aria-pressed="${settings[key]}"></button>`;
+    box.innerHTML = `
+      <div class="sec">音と映像</div>
+      <label>音量</label>${range('sound', 0, 1, 0.05, v => Math.round(v * 100) + '%')}
+      <label>影<small>オンにするときれい。重いときはオフ</small></label>${tog('shadows')}
+      <label>自動で全画面<small>ゲーム中に最初に画面をさわると全画面にします</small></label>${tog('autoFullscreen')}
+      <label>全画面にする</label><button class="zc-btn small sub" data-act="fs">${ICON.fs}全画面の切り替え</button>
+      <div class="sec" style="font-weight:700;letter-spacing:0;color:var(--zc-brown2);border:0;line-height:1.6">iPhone の Safari では全画面にできません。共有ボタン →「ホーム画面に追加」から開くと、上のバーのない全画面で遊べます。</div>
+      <div class="sec">傾きの操作</div>
+      <label>操作のしかた<small>自動＝センサーが使えればセンサー、だめならスワイプ</small></label>${seg('control', [['auto', '自動'], ['gyro', 'センサー'], ['swipe', 'スワイプ']])}
+      <label>センサーの感度</label>${range('gyroSensitivity', 0.5, 2, 0.1, v => '×' + (+v).toFixed(1))}
+      <label>左右を反対にする</label>${tog('gyroInvert')}
+      <label>傾きセンサー<small class="zc-gyro-status" data-k="gyrost2"></small></label>
+      <div class="zc-btns row" style="justify-content:flex-end;gap:8px">
+        <button class="zc-btn small" data-act="gyro" data-k="gyrobtn2">センサーを許可</button>
+        <button class="zc-btn small sub" data-act="recenter">基準リセット</button>
+      </div>`;
+    for (const r of box.querySelectorAll('input[type=range]')) {
+      const paint = () => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
+      paint();
+      r.addEventListener('input', () => {
+        const k = r.dataset.range; settings[k] = +r.value; paint();
+        r.nextElementSibling.textContent = k === 'sound' ? Math.round(settings[k] * 100) + '%' : '×' + settings[k].toFixed(1);
+        changed();
+      });
+    }
+    refreshGyroUI();
+  }
+  el.querySelector('.zc-set').addEventListener('click', e => {
+    const t = e.target.closest('[data-tog]');
+    if (t) { const k = t.dataset.tog; settings[k] = !settings[k]; t.classList.toggle('on', settings[k]); t.setAttribute('aria-pressed', settings[k]); changed(); return; }
+    const sb = e.target.closest('[data-seg] button');
+    if (sb) { const k = sb.parentElement.dataset.seg; settings[k] = sb.dataset.v; sb.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === sb)); changed(); updatePad(); }
+  });
+  function changed() { sanitize(settings); saveSettings(); call('onSettings', { ...settings }); }
+
+  // ---------- ジャイロ ----------
+  const needsPermission = typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
+  const hasOrientation = typeof window !== 'undefined' && 'DeviceOrientationEvent' in window;
+  function requestGyro() {
+    let r;
+    if (typeof H.onRequestGyro === 'function') {
+      r = call('onRequestGyro'); // ボタン押下の中で同期的に呼ぶ（iOS の許可ダイアログ用）
+    } else if (needsPermission) {
+      r = DeviceOrientationEvent.requestPermission().catch(() => 'denied');
+    } else {
+      r = hasOrientation ? 'granted' : 'unsupported';
+    }
+    Promise.resolve(r).then(s => { if (typeof s === 'string') setGyroStatus(s, true); });
+    // 何も返らない・何も起きない状態を作らない：1.5秒たっても状態が変わらなければ理由を出す
+    setTimeout(() => { if (gyroState === 'unknown') setGyroStatus('unsupported', true); }, 1500);
+  }
+  const inFrame = (() => { try { return window.self !== window.top; } catch { return true; } })();
+  const reasonFor = s => {
+    const frame = inFrame ? 'この表示枠ではセンサーが使えません。' : (s === 'denied' ? 'センサーの許可が出ませんでした。' : 'この端末・ブラウザではセンサーが使えません。');
+    return frame + '画面を指でなぞって傾けてください。ジャイロで遊ぶにはゲームをブラウザで直接開いてください。';
+  };
+  // 許可は通ったがセンサーが無反応（枠が遮断など）なら、2.5秒でスワイプ傾きに自動で切り替える
+  let gyroWatch = 0, gyroSeen = false;
+  const onOri = e => { if (e.beta != null || e.gamma != null) { gyroSeen = true; clearTimeout(gyroWatch); window.removeEventListener('deviceorientation', onOri); } };
+  function watchGyro() {
+    gyroSeen = false; clearTimeout(gyroWatch);
+    window.addEventListener('deviceorientation', onOri);
+    gyroWatch = setTimeout(() => { window.removeEventListener('deviceorientation', onOri); if (!gyroSeen && gyroState === 'granted') setGyroStatus('unsupported'); }, 2500);
+  }
+  let gyroReason = '';
+  function setGyroStatus(s, fromButton = false) {
+    gyroState = s; gyroReason = (s === 'denied' || s === 'unsupported') ? reasonFor(s) : '';
+    if (s === 'granted') watchGyro(); else clearTimeout(gyroWatch);
+    refreshGyroUI(); updatePad();
+    if (s === 'granted') toast('傾きセンサーで遊べます');
+    else if (gyroReason) toast(gyroReason, 7000);
+  }
+  function refreshGyroUI() {
+    const txt = { granted: 'オン（使えます）', denied: '許可されませんでした', unsupported: 'この端末では使えません', unknown: needsPermission ? 'まだ許可していません' : '自動で使います' }[gyroState];
+    const note = gyroReason ? '\n' + gyroReason : '';
+    const cls = gyroState === 'granted' ? 'ok' : (gyroState === 'denied' || gyroState === 'unsupported') ? 'ng' : '';
+    for (const k of ['gyrost', 'gyrost2']) { const n = $(`[data-k=${k}]`); if (n) { n.textContent = (k === 'gyrost' ? '傾きセンサー：' : '') + txt + note; n.className = (k === 'gyrost' ? 'zc-gyro-note ' : 'zc-gyro-status ') + cls; } }
+    const showTitleBtn = (touchForced ?? touchMode) && gyroState !== 'granted';
+    $('[data-k=gyrobtn]').style.display = showTitleBtn ? '' : 'none';
+    $('[data-k=gyrost]').style.display = (touchForced ?? touchMode) ? '' : 'none';
+    const b2 = $('[data-k=gyrobtn2]'); if (b2) b2.disabled = gyroState === 'granted';
+  }
+
+  // ---------- 全画面 ----------
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const fsSupported = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+  function toggleFullscreen(auto = false) {
+    const de = document.documentElement;
+    if (typeof H.onFullscreen === 'function') { // ゲーム側に任せる。'ok'|'unsupported'（Promise 可）
+      Promise.resolve(call('onFullscreen')).then(s => { if (s === 'unsupported' && !auto) fsFail(); }).catch(() => { if (!auto) fsFail(); });
+      return;
+    }
+    try {
+      if (fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+      if (!fsSupported) throw new Error('unsupported');
+      const p = (de.requestFullscreen || de.webkitRequestFullscreen).call(de);
+      if (p && p.catch) p.catch(() => { if (!auto) fsFail(); });
+    } catch { if (!auto) fsFail(); }
+  }
+  const fsFail = () => toast('この画面ではフルスクリーンにできません。ブラウザのメニューから「ホーム画面に追加」か、ページ自体をブラウザで開いてください', 7000);
+  const fsSync = () => el.classList.toggle('is-fs', !!fsEl());
+  document.addEventListener('fullscreenchange', fsSync); document.addEventListener('webkitfullscreenchange', fsSync);
+  // HUD で最初にタッチした時に一度だけ全画面を試す（設定で切れる）
+  let fsTried = false;
+  el.addEventListener('pointerdown', e => {
+    if (fsTried || current !== 'hud' || !settings.autoFullscreen || e.pointerType === 'mouse' || fsEl()) return;
+    fsTried = true; toggleFullscreen(true);
+  }, true);
+
+  // ---------- タッチ操作（A/B・スワイプ傾き） ----------
+  const pad = $('.zc-pad'), ring = $('.zc-pad .ring'), knob = ring.querySelector('i');
+  const padEnabled = () => (touchForced ?? touchMode) && current === 'hud' &&
+    (settings.control === 'swipe' || gyroState === 'denied' || gyroState === 'unsupported' || (settings.control === 'auto' && gyroState !== 'granted'));
+  function updatePad() {
+    $('.zc-touch').classList.toggle('on', current === 'hud');
+    pad.style.display = padEnabled() ? '' : 'none';
+  }
+  let hintTimer = 0, hintShown = 0;
+  function flashHint() {
+    if (hintShown >= 2) return; hintShown++;
+    pad.classList.add('showhint'); clearTimeout(hintTimer); hintTimer = setTimeout(() => pad.classList.remove('showhint'), 3500);
+  }
+  let tp = null; // { id, x0, y0, side, mode:'wait'|'hold'|'drag', timer }
+  const unit = () => Math.max(60, Math.min(innerWidth, innerHeight) * 0.2);
+  pad.addEventListener('pointerdown', e => {
+    if (tp) return;
+    e.preventDefault();
+    try { pad.setPointerCapture(e.pointerId); } catch {}
+    const r = pad.getBoundingClientRect();
+    tp = { id: e.pointerId, x0: e.clientX, y0: e.clientY, side: (e.clientX - r.left) < r.width / 2 ? -1 : 1, mode: 'wait' };
+    tp.timer = setTimeout(() => { if (tp && tp.mode === 'wait') { tp.mode = 'hold'; input.tilt = tp.side; } }, 140);
+    ring.style.left = (e.clientX - r.left) + 'px'; ring.style.top = (e.clientY - r.top) + 'px'; ring.classList.add('on');
+    knob.style.transform = '';
+    pad.classList.remove('showhint');
+  });
+  pad.addEventListener('pointermove', e => {
+    if (!tp || e.pointerId !== tp.id) return;
+    const dx = e.clientX - tp.x0;
+    if (tp.mode !== 'drag' && Math.abs(dx) > 10) { tp.mode = 'drag'; clearTimeout(tp.timer); }
+    if (tp.mode === 'drag') {
+      input.tilt = Math.max(-1, Math.min(1, dx / unit()));
+      knob.style.transform = `translateX(${(input.tilt * 30).toFixed(0)}px)`;
+    }
+  });
+  const padUp = e => {
+    if (!tp || e.pointerId !== tp.id) return;
+    clearTimeout(tp.timer); tp = null; input.tilt = 0; ring.classList.remove('on');
+  };
+  pad.addEventListener('pointerup', padUp); pad.addEventListener('pointercancel', padUp); pad.addEventListener('lostpointercapture', padUp);
+  for (const btn of $$('.zc-tbtn')) {
+    const k = btn.dataset.key; const ids = new Set();
+    const set = () => { input[k] = ids.size > 0; btn.classList.toggle('down', input[k]); };
+    btn.addEventListener('pointerdown', e => { e.preventDefault(); ids.add(e.pointerId); try { btn.setPointerCapture(e.pointerId); } catch {} set(); try { navigator.vibrate?.(8); } catch {} });
+    const up = e => { ids.delete(e.pointerId); set(); };
+    btn.addEventListener('pointerup', up); btn.addEventListener('pointercancel', up); btn.addEventListener('lostpointercapture', up);
+  }
+  function resetInput() { input.tilt = 0; input.a = false; input.b = false; tp = null; ring.classList.remove('on'); $$('.zc-tbtn').forEach(b => b.classList.remove('down')); }
+  window.addEventListener('blur', resetInput);
+
+  // ---------- スクロール・ズーム・長押しメニューの抑止 ----------
+  if (opts.lockPage !== false) {
+    const scrollable = t => t.closest?.('.zc-panel, .zc-cards, input[type=range]');
+    document.addEventListener('touchmove', e => { if (e.touches.length > 1 || !scrollable(e.target)) e.preventDefault(); }, { passive: false });
+    for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+    document.addEventListener('contextmenu', e => e.preventDefault());
+    let lastTouchEnd = 0;
+    document.addEventListener('touchend', e => { const now = Date.now(); if (now - lastTouchEnd < 320 && !e.target.closest?.('input')) e.preventDefault(); lastTouchEnd = now; }, { passive: false });
+    document.documentElement.style.overscrollBehavior = 'none';
+    document.body.style.overscrollBehavior = 'none';
+  }
+
+  // ---------- 公開 ----------
+  setCourses([]);
+  refreshGyroUI();
+  showScreen('title');
+  return {
+    el, input,
+    showScreen,
+    get screen() { return current; },
+    setCourses, setHUD, showResult, toast, flash, countdown,
+    setTouchVisible(v) { touchForced = v == null ? null : !!v; applyTouchClass(); refreshGyroUI(); updatePad(); },
+    getSettings: () => ({ ...settings }),
+    setGyroStatus,
+    get gyroStatus() { return gyroState; },
+  };
+}
+
+// ======================================================================
+// 補助
+// ======================================================================
+function sanitize(s) {
+  s.sound = clamp(+s.sound, 0, 1, DEFAULT_SETTINGS.sound);
+  s.gyroSensitivity = clamp(+s.gyroSensitivity, 0.5, 2, 1);
+  s.shadows = !!s.shadows; s.gyroInvert = !!s.gyroInvert; s.autoFullscreen = s.autoFullscreen !== false;
+  if (!['auto', 'gyro', 'swipe'].includes(s.control)) s.control = 'auto';
+  for (const k of Object.keys(s)) if (!(k in DEFAULT_SETTINGS)) delete s[k];
+}
+function clamp(v, a, b, d) { return Number.isFinite(v) ? Math.max(a, Math.min(b, v)) : d; }
+function isTouchDevice() {
+  try { return matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 && matchMedia('(hover: none)').matches; } catch { return false; }
+}
+export function fmtTime(sec) {
+  if (sec == null || !Number.isFinite(sec)) return '--:--.--';
+  const cs = Math.floor(Math.max(0, sec) * 100);
+  const m = Math.floor(cs / 6000), s = Math.floor(cs / 100) % 60, c = cs % 100;
+  return `${m}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// 歯車の輪郭（台形の歯）
+function gearPath(cx, cy, ro, ri, n, hole = 0) {
+  let d = '';
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, w = Math.PI / n;
+    const pts = [[ri, a - w * 0.62], [ro, a - w * 0.36], [ro, a + w * 0.36], [ri, a + w * 0.62]];
+    for (const [r, t] of pts) d += (d ? 'L' : 'M') + (cx + r * Math.cos(t)).toFixed(2) + ',' + (cy + r * Math.sin(t)).toFixed(2);
+    const t2 = a + w * 1.38;
+    d += `A${ri},${ri} 0 0 1 ${(cx + ri * Math.cos(t2)).toFixed(2)},${(cy + ri * Math.sin(t2)).toFixed(2)}`;
+  }
+  d += 'Z';
+  if (hole) d += `M${cx + hole},${cy}A${hole},${hole} 0 1 0 ${cx - hole},${cy}A${hole},${hole} 0 1 0 ${cx + hole},${cy}Z`;
+  return d;
+}
+// ゼンマイの巻き鍵（中心 0,0、横幅およそ 2）
+// ゼンマイの巻き鍵（中心 0,0、横幅およそ 2）：左に蝶の羽のような2枚のつまみ、右へ軸
+function keyG(fill, stroke, sw, hole) {
+  return `<g fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round">
+    <path d="M-0.55,-0.1 L0.78,-0.1 L0.78,0.1 L-0.55,0.1Z"/>
+    <rect x="0.56" y="-0.2" width="0.14" height="0.4" rx="0.03"/>
+    <path d="M-0.5,-0.14 C-0.48,-0.62 -0.95,-1.02 -1.14,-0.66 C-1.3,-0.34 -1.0,-0.1 -0.62,-0.06Z"/>
+    <path d="M-0.5,0.14 C-0.48,0.62 -0.95,1.02 -1.14,0.66 C-1.3,0.34 -1.0,0.1 -0.62,0.06Z"/>
+    <circle cx="-0.56" cy="0" r="0.17"/></g>
+    ${hole ? `<g fill="${hole}"><ellipse cx="-0.86" cy="-0.5" rx="0.1" ry="0.14" transform="rotate(-35 -0.86 -0.5)"/><ellipse cx="-0.86" cy="0.5" rx="0.1" ry="0.14" transform="rotate(35 -0.86 0.5)"/></g>` : ''}`;
+}
+const MEDAL_COL = {
+  gold: ['#fff4bf', '#f2c443', '#a07814', '#5a3f0a'],
+  silver: ['#ffffff', '#cfd8de', '#7b868e', '#3c4448'],
+  bronze: ['#f9d2b0', '#c27a45', '#7a4220', '#40200c'],
+  none: ['#f1e6cf', '#c9b78f', '#8c7a55', '#5a4a30'],
+};
+function medalSVG(kind) {
+  const [hi, mid, lo, ink] = MEDAL_COL[kind] || MEDAL_COL.none;
+  const id = 'm' + Math.random().toString(36).slice(2, 8);
+  return `<svg viewBox="0 0 100 100"><defs><radialGradient id="${id}" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="${hi}"/><stop offset=".55" stop-color="${mid}"/><stop offset="1" stop-color="${lo}"/></radialGradient></defs>
+    <path d="${gearPath(50, 50, 48, 42, 20)}" fill="url(#${id})" stroke="${ink}" stroke-width="2.5"/>
+    <circle cx="50" cy="50" r="33" fill="none" stroke="${ink}" stroke-width="2" opacity=".55"/>
+    <circle cx="50" cy="50" r="30" fill="${mid}" opacity=".35"/>
+    <g transform="translate(52 50) rotate(-30) scale(22)" opacity="${kind ? .9 : .45}">${keyG(kind ? ink : lo, 'none', 0, mid)}</g>
+    ${kind ? '' : `<text x="50" y="86" text-anchor="middle" font-size="11" font-weight="900" fill="${ink}" opacity=".6">？</text>`}
+    <ellipse cx="38" cy="30" rx="14" ry="6" fill="#fff" opacity=".35" transform="rotate(-30 38 30)"/></svg>`;
+}
+function raysSVG(kind) {
+  const c = { gold: '#ffd76e', silver: '#e8f0f4', bronze: '#f0a874' }[kind] || '#e8dcbc';
+  let r = '';
+  for (let i = 0; i < 16; i++) r += `<path d="M50,50 L${(50 + 50 * Math.cos((i - .18) / 16 * Math.PI * 2)).toFixed(1)},${(50 + 50 * Math.sin((i - .18) / 16 * Math.PI * 2)).toFixed(1)} L${(50 + 50 * Math.cos((i + .18) / 16 * Math.PI * 2)).toFixed(1)},${(50 + 50 * Math.sin((i + .18) / 16 * Math.PI * 2)).toFixed(1)}Z"/>`;
+  return `<svg viewBox="0 0 100 100"><defs><radialGradient id="rg"><stop offset=".3" stop-color="${c}" stop-opacity=".9"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient></defs><g fill="url(#rg)">${r}</g></svg>`;
+}
+function courseArt(i) {
+  const bg = ['#1d4a52', '#23414a', '#1a3340'][i % 3];
+  const gearC = ['#c9a04a', '#b0643a', '#d8b45c'][i % 3];
+  const grid = `<pattern id="cg${i}" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M12 0H0V12" fill="none" stroke="rgba(255,255,255,.12)" stroke-width=".7"/></pattern>`;
+  // 足場（トラス）
+  const truss = (x1, y1, x2, y2, col) => {
+    let s = `<g stroke="${col}" stroke-width="2.2" fill="none"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/><line x1="${x1}" y1="${y1 + 7}" x2="${x2}" y2="${y2 + 7}"/>`;
+    const n = 8;
+    for (let k = 0; k < n; k++) {
+      const ax = x1 + (x2 - x1) * k / n, ay = y1 + (y2 - y1) * k / n, bx = x1 + (x2 - x1) * (k + 1) / n, by = y1 + (y2 - y1) * (k + 1) / n;
+      s += `<line x1="${ax.toFixed(1)}" y1="${(k % 2 ? ay : ay + 7).toFixed(1)}" x2="${bx.toFixed(1)}" y2="${(k % 2 ? by + 7 : by).toFixed(1)}" stroke-width="1.3"/>`;
+    }
+    return s + '</g>';
+  };
+  const cart = (x, y, rot) => `<g transform="translate(${x} ${y}) rotate(${rot})"><rect x="-13" y="-10" width="26" height="7" rx="2" fill="#8a5a36" stroke="#3f2616" stroke-width="1.5"/><circle cx="-8" cy="-1" r="4.5" fill="#c9a04a" stroke="#3f2616" stroke-width="1.5"/><circle cx="8" cy="-1" r="4.5" fill="#c9a04a" stroke="#3f2616" stroke-width="1.5"/><circle cx="0" cy="-17" r="6" fill="#efe0bf" stroke="#3f2616" stroke-width="1.5"/><circle cx="-2" cy="-17" r="1" fill="#3f2616"/><circle cx="2" cy="-17" r="1" fill="#3f2616"/><line x1="0" y1="-23" x2="0" y2="-28" stroke="#3f2616" stroke-width="1.3"/><circle cx="0" cy="-29" r="1.6" fill="#ffc56b"/></g>`;
+  const scenes = [
+    `<path d="${gearPath(230, 30, 34, 28, 14, 8)}" fill="none" stroke="${gearC}" stroke-width="2" opacity=".55"/>${truss(20, 70, 150, 62, '#c9a04a')}${truss(150, 82, 260, 88, '#c9a04a')}<rect x="168" y="70" width="40" height="5" fill="#b0643a" stroke="#3f2616" stroke-width="1"/>${cart(80, 66, -4)}`,
+    `<g stroke="#b0643a" stroke-width="7" fill="none" opacity=".6"><path d="M-5,25 H90 Q110,25 110,45 V110"/><path d="M200,-5 V30 Q200,45 215,45 H280"/></g>${truss(10, 60, 120, 70, '#c9a04a')}<g transform="translate(185 66)"><line x1="-45" y1="0" x2="45" y2="-8" stroke="#c9a04a" stroke-width="4"/><circle r="5" fill="#b0643a" stroke="#3f2616" stroke-width="1.5"/></g>${cart(60, 66, 5)}`,
+    `<circle cx="210" cy="50" r="42" fill="#efe0bf" opacity=".14" stroke="${gearC}" stroke-width="2"/><g stroke="${gearC}" stroke-width="3" opacity=".7"><line x1="210" y1="50" x2="210" y2="18"/><line x1="210" y1="50" x2="232" y2="62"/></g><path d="${gearPath(120, 82, 30, 25, 12, 6)}" fill="none" stroke="#c9a04a" stroke-width="2"/><g stroke="#8e6a24" stroke-width="2"><line x1="60" y1="0" x2="80" y2="48"/></g><circle cx="80" cy="52" r="9" fill="#b0643a" stroke="#3f2616" stroke-width="1.5"/>${truss(0, 78, 70, 74, '#c9a04a')}${cart(36, 74, -3)}`,
+  ];
+  return `<svg viewBox="0 0 270 110" preserveAspectRatio="xMidYMid slice"><defs>${grid}</defs><rect width="270" height="110" fill="${bg}"/><rect width="270" height="110" fill="url(#cg${i})"/><circle cx="40" cy="22" r="22" fill="#ffc56b" opacity=".18"/>${scenes[i % 3]}</svg>`;
+}
+
+const ICON = {
+  bolt: `<svg viewBox="0 0 32 32"><path d="M16 3 27.3 9.5V22.5L16 29 4.7 22.5V9.5Z" fill="#f2c443" stroke="#3f2616" stroke-width="2.4" stroke-linejoin="round"/><circle cx="16" cy="16" r="5.2" fill="#8e6a24" stroke="#3f2616" stroke-width="2"/><path d="M8 11 16 6.5" stroke="#fff5c8" stroke-width="2" stroke-linecap="round" opacity=".8"/></svg>`,
+  clock: `<svg viewBox="0 0 32 32"><rect x="13" y="1.5" width="6" height="4" rx="1" fill="#c9a04a" stroke="#3f2616" stroke-width="2"/><circle cx="16" cy="18" r="11.5" fill="#f7eed9" stroke="#3f2616" stroke-width="2.6"/><circle cx="16" cy="18" r="8.5" fill="none" stroke="#c9a04a" stroke-width="1.6"/><path d="M16 18V11.5M16 18l4.5 2.5" stroke="#3f2616" stroke-width="2.4" stroke-linecap="round"/></svg>`,
+  crack: `<svg viewBox="0 0 32 32"><path d="${gearPath(16, 16, 14, 11, 10, 4)}" fill="#b0643a" stroke="#3f2616" stroke-width="2" fill-rule="evenodd"/><path d="M17 2 13.5 11 19 14.5 14 22 16.5 30" fill="none" stroke="#f7eed9" stroke-width="2.8" stroke-linejoin="round"/></svg>`,
+  goldgear: `<svg viewBox="0 0 32 32"><path d="${gearPath(16, 16, 14.5, 11.5, 12, 0)}" fill="#f2c443" stroke="#3f2616" stroke-width="2"/><path d="M16 9.5 17.9 13.6 22.3 14 19 17 20 21.4 16 19.1 12 21.4 13 17 9.7 14 14.1 13.6Z" fill="#fff4bf" stroke="#a07814" stroke-width="1.2"/></svg>`,
+  key: `<svg viewBox="-1.25 -1.25 2.5 2.5"><g transform="rotate(-20)">${keyG('#f3d98e', '#3f2616', 0.07, '#8e6a24')}</g></svg>`,
+  fs: `<svg viewBox="0 0 24 24" width="22" height="22"><g class="i-in" fill="none" stroke="#3f2616" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></g><g class="i-out" fill="none" stroke="#3f2616" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></g></svg>`,
+  pause: `<svg viewBox="0 0 22 22"><rect x="4" y="3" width="5" height="16" rx="1.5" fill="#3f2616"/><rect x="13" y="3" width="5" height="16" rx="1.5" fill="#3f2616"/></svg>`,
+  lock: `<svg viewBox="0 0 44 44"><path d="M13 20V14a9 9 0 0 1 18 0v6" fill="none" stroke="#f7eed9" stroke-width="4"/><rect x="8" y="19" width="28" height="21" rx="4" fill="#c9a04a" stroke="#3f2616" stroke-width="3"/><circle cx="22" cy="28" r="3" fill="#3f2616"/><rect x="20.5" y="29" width="3" height="6" fill="#3f2616"/></svg>`,
+  redo: `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M19 12a7 7 0 1 1-2.1-5" fill="none" stroke="#3f2616" stroke-width="3" stroke-linecap="round"/><path d="M18.5 2.5v5h-5" fill="none" stroke="#3f2616" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  arrow: `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="#3f2616" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  phone: `<svg viewBox="0 0 40 40"><rect x="12" y="4" width="16" height="32" rx="3" fill="#f7eed9" stroke="#3f2616" stroke-width="2.5"/><circle cx="20" cy="31" r="1.6" fill="#3f2616"/></svg>`,
+  pc: `<svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="11" rx="2" fill="none" stroke="#6b4428" stroke-width="2"/><path d="M6 11h1M10 11h1M14 11h1M18 11h1M7 14h10" stroke="#6b4428" stroke-width="2" stroke-linecap="round"/></svg>`,
+  hand: `<svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5" fill="none" stroke="#6b4428" stroke-width="2"/><path d="M9 18h6" stroke="#6b4428" stroke-width="2" stroke-linecap="round"/></svg>`,
+};
+
+function TEMPLATE(title, version) {
+  const k = s => `<span class="zc-key">${s}</span>`;
+  return `
+  <div class="zc-screen zc-title" data-s="title">
+    <div class="zc-gears">
+      <svg class="g1" viewBox="0 0 100 100"><path d="${gearPath(50, 50, 48, 41, 18, 10)}"/><circle cx="50" cy="50" r="28"/></svg>
+      <svg class="g2" viewBox="0 0 100 100"><path d="${gearPath(50, 50, 48, 40, 12, 12)}"/></svg>
+      <svg class="g3" viewBox="0 0 100 100"><path d="${gearPath(50, 50, 48, 43, 26, 8)}"/><circle cx="50" cy="50" r="34"/><circle cx="50" cy="50" r="20"/></svg>
+      <svg class="g4" viewBox="0 0 100 100"><path d="${gearPath(50, 50, 48, 39, 10, 14)}"/></svg>
+    </div>
+    <div class="zc-logo"><div class="key">${ICON.key}</div><h1>${esc(title)}</h1><div class="sub">傾けて　運んで　こわさずに</div></div>
+    <div class="zc-btns">
+      <button class="zc-btn" data-act="play">あそぶ</button>
+      <button class="zc-btn sub" data-act="help">遊び方</button>
+      <button class="zc-btn sub" data-act="settings">設定</button>
+    </div>
+    <div class="zc-gyro-row">
+      <button class="zc-btn small" data-act="gyro" data-k="gyrobtn">${ICON.phone.replace('<svg', '<svg width="26" height="26"')}傾きセンサーをオンにする</button>
+      <div class="zc-gyro-note" data-k="gyrost"></div>
+    </div>
+    <button class="zc-iconbtn zc-fs" data-act="fs" aria-label="全画面">${ICON.fs}</button>
+    ${version ? `<div class="zc-ver">${esc(version)}</div>` : ''}
+  </div>
+
+  <div class="zc-screen zc-select" data-s="select">
+    <div class="zc-gears"><svg class="g3" viewBox="0 0 100 100"><path d="${gearPath(50, 50, 48, 43, 26, 8)}"/></svg><svg class="g4" viewBox="0 0 100 100"><path d="${gearPath(50, 50, 48, 39, 10, 14)}"/></svg></div>
+    <button class="zc-btn small sub zc-back" data-act="toTitle">← タイトル</button>
+    <h2 class="zc-head">コースをえらぶ</h2>
+    <div class="zc-cards"></div>
+  </div>
+
+  <div class="zc-screen zc-hud" data-s="hud">
+    <div class="top">
+      <div class="left">
+        <div class="zc-plate zc-time"><span class="ic">${ICON.clock}</span><span data-k="time">0:00.00</span></div>
+      </div>
+      <div class="right">
+        <div class="zc-gg" title="黄金の歯車">${ICON.goldgear}</div>
+        <div class="zc-plate"><span class="ic">${ICON.bolt}</span><span data-k="bolts">0<small>/0</small></span></div>
+        <div class="zc-plate" title="こわれた回数"><span class="ic">${ICON.crack}</span><span data-k="breaks">0</span></div>
+        <button class="zc-pausebtn zc-fs" data-act="fs" aria-label="全画面">${ICON.fs}</button>
+        <button class="zc-pausebtn" data-act="pause" aria-label="ポーズ">${ICON.pause}</button>
+      </div>
+    </div>
+    <svg class="zc-tilt" viewBox="0 -12 170 74">
+      <path d="M15,80 A70,70 0 0 1 155,80" fill="none" stroke="rgba(63,38,22,.7)" stroke-width="14" transform="translate(0 -18)"/>
+      <path d="M15,80 A70,70 0 0 1 155,80" fill="none" stroke="#efe0bf" stroke-width="9" stroke-dasharray="2 9.2" transform="translate(0 -18)"/>
+      <g transform="translate(0 -18)"><g class="needle"><path d="M85,80 L82,26 L85,18 L88,26Z" fill="#c4452f" stroke="#3f2616" stroke-width="1.5"/></g>
+      <circle cx="85" cy="80" r="9" fill="#c9a04a" stroke="#3f2616" stroke-width="2.5"/></g>
+    </svg>
+    <div class="zc-touch">
+      <div class="zc-pad"><div class="ring"><i></i></div>
+        <div class="hint l">◀ 左に傾く</div><div class="hint c">長押し・左右にスワイプ</div><div class="hint r">右に傾く ▶</div></div>
+      <div class="zc-tbtn a" data-key="a"><div><b>A</b><span>リフト・門</span></div></div>
+      <div class="zc-tbtn b" data-key="b"><div><b>B</b><span>バネ</span></div></div>
+    </div>
+  </div>
+
+  <div class="zc-screen zc-pause zc-dim zc-center" data-s="pause">
+    <div class="zc-panel">
+      <h2>ひとやすみ</h2>
+      <div class="stat" data-k="pstat"></div>
+      <div class="zc-btns">
+        <button class="zc-btn" data-act="resume">つづける</button>
+        <button class="zc-btn sub" data-act="retry">チェックポイントから再開</button>
+        <button class="zc-btn sub" data-act="restart">コースの最初から</button>
+        <button class="zc-btn sub zc-only-touch" data-act="recenter">傾きの基準リセット</button>
+        <div class="zc-btns row" style="gap:10px">
+          <button class="zc-btn small sub" data-act="fs" style="flex:1">${ICON.fs}全画面</button>
+          <button class="zc-btn small sub" data-act="settings" style="flex:1">設定</button>
+          <button class="zc-btn small sub" data-act="help" style="flex:1">遊び方</button>
+        </div>
+        <button class="zc-btn sub" data-act="quit">コース選択へ</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="zc-screen zc-result zc-dim" data-s="result"><div class="zc-panel"></div></div>
+
+  <div class="zc-screen zc-settings zc-dim zc-center" data-s="settings">
+    <div class="zc-panel">
+      <h2>設定</h2>
+      <div class="zc-set"></div>
+      <div class="zc-btns row"><button class="zc-btn" data-act="back">もどる</button></div>
+    </div>
+  </div>
+
+  <div class="zc-screen zc-help zc-dim zc-center" data-s="help">
+    <div class="zc-panel">
+      <h2>遊び方</h2>
+      <div class="cols">
+        <div>
+          <h3>${ICON.pc}パソコン</h3>
+          <table>
+            <tr><td>${k('←')}${k('→')} ${k('A')}${k('D')}</td><td>世界を傾ける（離すと戻る）</td></tr>
+            <tr><td>${k('Z')}${k('J')}${k('↑')}</td><td>仕掛けA：リフトを上げる・門を開ける</td></tr>
+            <tr><td>${k('X')}${k('K')}${k('Space')}</td><td>仕掛けB：バネで跳ね上げる</td></tr>
+            <tr><td>${k('R')}</td><td>チェックポイントからやり直す</td></tr>
+            <tr><td>${k('Esc')}${k('P')}</td><td>ポーズ</td></tr>
+          </table>
+          <h3 style="margin-top:12px">${ICON.hand}スマホ</h3>
+          <table>
+            <tr><td>本体を左右に傾ける</td><td>世界が傾く（タイトルでセンサーをオン）</td></tr>
+            <tr><td>画面下を長押し・スワイプ</td><td>センサーが無い時の傾き</td></tr>
+            <tr><td>左下 A／右下 B</td><td>仕掛けを動かす（傾けながら押せる）</td></tr>
+            <tr><td>右上の丸ボタン</td><td>ポーズ・傾きの基準リセット</td></tr>
+          </table>
+        </div>
+        <div>
+          <h3>${ICON.crack.replace('<svg', '<svg width="20" height="20"')}こわれるとき</h3>
+          <ul>
+            <li>強くぶつかる・高い所から落ちる</li>
+            <li>台車がひっくり返る</li>
+            <li>ハンマー・トゲ歯車・火花にさわる</li>
+            <li>コースの下へ落ちる</li>
+          </ul>
+          <div style="font-size:12.5px;margin-top:4px;opacity:.8">こわれても、ゼンマイ巻き台（チェックポイント）からやり直せます。</div>
+          <h3 style="margin-top:12px">${ICON.bolt.replace('<svg', '<svg width="20" height="20"')}集めるもの</h3>
+          <div class="zc-items">
+            <div>${ICON.bolt}ボルト 10点</div>
+            <div>${ICON.goldgear}黄金の歯車 200点</div>
+          </div>
+          <div style="font-size:12.5px;margin-top:6px;opacity:.8">ノーミスで +300点、速いほどタイムボーナス。<br>タイムで 金・銀・銅のゼンマイがもらえます。</div>
+        </div>
+      </div>
+      <div class="goal" style="font-size:12.5px;font-weight:600;margin:12px 0 0;text-align:left;line-height:1.7">
+        <b>スマホで遊ぶとき</b>　ジャイロ（本体を傾ける）で遊ぶには、このゲームをブラウザで直接開いてください。埋め込み画面ではセンサーが使えないことがあり、その場合は画面を指でなぞって傾けます。iPhone の Safari では全画面にできないので、共有ボタン →「ホーム画面に追加」から開くと、上のバーが消えて広く遊べます。</div>
+      <div class="goal">ネジまるを乗せたコロ車を、こわさずにゴールの旗まで運ぼう！</div>
+      <div class="zc-btns row" style="margin-top:16px"><button class="zc-btn" data-act="back">もどる</button></div>
+    </div>
+  </div>
+
+  <div class="zc-rotate">${ICON.phone}<span>横持ちがおすすめです</span><button data-act="rotok" aria-label="閉じる">×</button></div>
+  <div class="zc-flash"></div>
+  <div class="zc-count"></div>
+  <div class="zc-toast"></div>`;
+}

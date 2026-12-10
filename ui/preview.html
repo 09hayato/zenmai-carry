@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>ゼンマイ・キャリー UI プレビュー</title>
+<link rel="stylesheet" href="./ui.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #12303a; overscroll-behavior: none; }
+  #stage { position: fixed; inset: 0; }
+  /* ダミーのゲーム画面（3D の代わり） */
+  #fake { position: absolute; inset: 0; transition: transform .12s linear; transform-origin: 50% 60%; }
+  #fake .cart { position: absolute; left: 46%; top: 52%; width: 90px; }
+  #dev { position: fixed; left: 8px; bottom: 8px; z-index: 100; font: 12px/1.5 system-ui; color: #f7eed9; background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 8px; max-width: 46vw; }
+  #dev button { font: inherit; margin: 2px; }
+  body.clean #dev { display: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="fake" class="zc-blueprint">
+    <svg class="cart" viewBox="-20 -34 40 40"><rect x="-13" y="-10" width="26" height="7" rx="2" fill="#8a5a36" stroke="#3f2616" stroke-width="1.5"/><circle cx="-8" cy="-1" r="4.5" fill="#c9a04a" stroke="#3f2616" stroke-width="1.5"/><circle cx="8" cy="-1" r="4.5" fill="#c9a04a" stroke="#3f2616" stroke-width="1.5"/><circle cx="0" cy="-17" r="6" fill="#efe0bf" stroke="#3f2616" stroke-width="1.5"/><circle cx="-2" cy="-17" r="1" fill="#3f2616"/><circle cx="2" cy="-17" r="1" fill="#3f2616"/><line x1="0" y1="-23" x2="0" y2="-28" stroke="#3f2616" stroke-width="1.3"/><circle cx="0" cy="-29" r="1.6" fill="#ffc56b"/></svg>
+    <svg style="position:absolute;left:0;top:60%;width:100%;height:40px" viewBox="0 0 400 20" preserveAspectRatio="none"><g stroke="#c9a04a" stroke-width="2" fill="none"><line x1="0" y1="2" x2="400" y2="2"/><line x1="0" y1="14" x2="400" y2="14"/><path d="M0 14 L20 2 L40 14 L60 2 L80 14 L100 2 L120 14 L140 2 L160 14 L180 2 L200 14 L220 2 L240 14 L260 2 L280 14 L300 2 L320 14 L340 2 L360 14 L380 2 L400 14"/></g></svg>
+  </div>
+</div>
+<div id="dev">
+  ダミー操作：←→傾き / Z,X 仕掛け / Esc,P ポーズ / R やり直し<br>
+  <button id="bBolt">ボルト+1</button><button id="bBreak">こわれる</button><button id="bGG">黄金歯車</button><button id="bCP">チェックポイント</button><button id="bGoal">ゴール</button><button id="bTouch">タッチ表示切替</button>
+</div>
+<script type="module">
+import { initUI } from './ui.js';
+
+const params = new URLSearchParams(location.search);
+if (location.hash || params.has('clean')) document.body.classList.add('clean');
+// ?still=1：アニメを最終状態で止める（スクショ確認用）
+if (params.has('still')) document.head.insertAdjacentHTML('beforeend', '<style>*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition:none!important}</style>');
+
+// ダミーのゲーム：spec 8章の handlers と同じ形。startGame の戻り値を Object.assign する想定を真似る
+const handlers = {};
+const ui = initUI(document.getElementById('stage'), handlers, { version: 'UI preview', solo: true });
+window.ui = ui;
+
+const COURSES = [
+  { id: 'c1', name: 'はじめの歯車室', par: { gold: 90, silver: 120 } },
+  { id: 'c2', name: '蒸気パイプ回廊', par: { gold: 150, silver: 190 } },
+  { id: 'c3', name: '大時計の心臓部', par: { gold: 210, silver: 260 } },
+];
+let save = { c1: { time: 84.37, score: 1680, medal: 'gold' }, c2: { time: 201.5, score: 940, medal: 'bronze' } };
+const refresh = () => ui.setCourses(COURSES.map((c, i) => ({ id: c.id, name: c.name, unlocked: i === 0 || !!save[COURSES[i - 1].id], best: save[c.id] || null })));
+refresh();
+
+let g = null; // { course, t, bolts, total, breaks, gg, running }
+const keys = new Set();
+function start(id, quiet) {
+  g = { course: COURSES.find(c => c.id === id), t: 0, bolts: 0, total: 30, breaks: 0, gg: false, running: false };
+  ui.setHUD({ time: 0, bolts: 0, boltsTotal: g.total, breaks: 0, goldgear: false });
+  if (quiet) return;
+  ui.countdown(3).then(() => { if (g) g.running = true; });
+}
+function goal() {
+  if (!g) return;
+  g.running = false;
+  const { gold, silver } = g.course.par;
+  const t = g.t || 75.32;
+  const medal = t <= gold ? 'gold' : t <= silver ? 'silver' : 'bronze';
+  const score = g.bolts * 10 + (g.gg ? 200 : 0) + (g.breaks ? 0 : 300) + Math.round(Math.max(0, (silver - t) * 5));
+  const prev = save[g.course.id];
+  const newBest = !prev || t < prev.time;
+  if (newBest) save[g.course.id] = { time: t, score, medal };
+  refresh();
+  ui.showResult({ time: t, bolts: g.bolts, boltsTotal: g.total, breaks: g.breaks, goldgear: g.gg, score, medal, newBest });
+}
+Object.assign(handlers, {
+  onStart: id => start(id),
+  onResume: () => { if (g) g.running = true; },
+  onPause: () => { if (g) g.running = false; },
+  onRetry: () => { if (g) { g.running = true; ui.toast('チェックポイントから再開'); } },
+  onRestartCourse: () => start(g?.course.id || 'c1'),
+  onQuit: () => { g = null; },
+  onSettings: s => console.log('[preview] settings', s),
+  onRecenter: () => console.log('[preview] recenter'),
+  onRequestGyro: () => {
+    // 本番はゲーム側がここで requestPermission を呼んで deviceorientation を購読する
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function')
+      return DeviceOrientationEvent.requestPermission().catch(() => 'denied');
+    return ('DeviceOrientationEvent' in window && (navigator.maxTouchPoints > 0)) ? 'granted' : 'unsupported';
+  },
+});
+
+addEventListener('keydown', e => {
+  keys.add(e.key);
+  const s = ui.screen;
+  if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && s === 'hud') { ui.showScreen('pause'); handlers.onPause(); }
+  else if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && s === 'pause') { ui.showScreen('hud'); handlers.onResume(); }
+  else if ((e.key === 'r' || e.key === 'R') && s === 'hud') handlers.onRetry();
+});
+addEventListener('keyup', e => keys.delete(e.key));
+
+let kt = 0, last = performance.now();
+const fake = document.getElementById('fake');
+(function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const target = (keys.has('ArrowRight') || keys.has('d') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('a') ? 1 : 0);
+  kt += (target - kt) * Math.min(1, dt / 0.12);
+  const tilt = Math.abs(target) > 0 || Math.abs(kt) > 0.01 ? kt : ui.input.tilt;
+  if (g && g.running) { g.t += dt; ui.setHUD({ time: g.t, tilt }); }
+  fake.style.transform = `rotate(${(tilt * 22).toFixed(2)}deg)`;
+  requestAnimationFrame(loop);
+})(last);
+
+document.getElementById('bBolt').onclick = () => { if (g) { g.bolts = Math.min(g.total, g.bolts + 1); ui.setHUD({ bolts: g.bolts }); } };
+document.getElementById('bBreak').onclick = () => { if (g) { g.breaks++; ui.setHUD({ breaks: g.breaks }); ui.flash('break'); ui.toast('こわれた！ チェックポイントから'); } };
+document.getElementById('bGG').onclick = () => { if (g) { g.gg = true; ui.setHUD({ goldgear: true }); ui.toast('黄金の歯車を見つけた！'); } };
+document.getElementById('bCP').onclick = () => { ui.flash('check'); ui.toast('ゼンマイを巻いた（チェックポイント）'); };
+document.getElementById('bGoal').onclick = goal;
+let tv = null;
+document.getElementById('bTouch').onclick = () => { tv = !(tv ?? document.querySelector('.zc-root').classList.contains('touch')); ui.setTouchVisible(tv); };
+
+// スクショ用：#title #select #hud #pause #result #settings #help（?touch=1 でタッチ表示を強制、?medal=silver など）
+if (params.get('touch') === '1') ui.setTouchVisible(true);
+const h = location.hash.slice(1);
+if (h) {
+  if (['hud', 'pause', 'result'].includes(h) || params.get('over') === 'hud') {
+    start('c1', true); g.t = 83.5; g.bolts = 24; g.breaks = h === 'result' ? 0 : 2; g.gg = true;
+    ui.setHUD({ time: g.t, bolts: g.bolts, boltsTotal: 30, breaks: g.breaks, goldgear: true, tilt: -0.45 });
+    ui.showScreen('hud');
+  }
+  if (h === 'result') {
+    const medal = params.get('medal') || 'gold';
+    const t = { gold: 83.5, silver: 110.2, bronze: 140.8 }[medal];
+    ui.showResult({ time: t, bolts: 24, boltsTotal: 30, breaks: 0, goldgear: true, score: 240 + 200 + 300 + Math.round(Math.max(0, (120 - t) * 5)), medal, newBest: true });
+  } else if (h !== 'hud') ui.showScreen(h);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+// 入力：キーボード・ジャイロ（DeviceOrientation）・UIのタッチ（ui.input）をまとめる
+const MAX_DEG = 25;      // この角度で傾き 1.0
+const DEAD_DEG = 1.5;    // 中央付近のあそび
+
+export function createInput(ui, getSettings) {
+  const keys = new Set();
+  const inp = {
+    tilt: 0,            // なめらか後（-1..1）
+    rawTilt: 0,
+    a: false, b: false,
+    pausePressed: false, retryPressed: false,
+    gyro: { supported: typeof window !== 'undefined' && 'DeviceOrientationEvent' in window, active: false, permission: 'unknown', value: null, base: null, lastEvent: 0 },
+    override: null,     // テスト用
+  };
+
+  const onKey = (e, down) => {
+    const k = e.code;
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(k)) e.preventDefault();
+    if (down) {
+      if (!keys.has(k)) {
+        if (k === 'Escape' || k === 'KeyP') inp.pausePressed = true;
+        if (k === 'KeyR') inp.retryPressed = true;
+      }
+      keys.add(k);
+    } else keys.delete(k);
+  };
+  window.addEventListener('keydown', e => onKey(e, true));
+  window.addEventListener('keyup', e => onKey(e, false));
+  window.addEventListener('blur', () => keys.clear());
+
+  // 画面の向き（0, 90, 180, 270）
+  const screenAngle = () => {
+    const a = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : (window.orientation || 0);
+    return ((a % 360) + 360) % 360;
+  };
+  const onOrient = (e) => {
+    if (e.gamma == null && e.beta == null) return;
+    const ang = screenAngle();
+    let v;
+    if (ang === 90) v = e.beta;            // 横持ち（左に回した）
+    else if (ang === 270) v = -e.beta;     // 横持ち（右に回した）
+    else if (ang === 180) v = -e.gamma;
+    else v = e.gamma;                      // 縦持ち
+    if (v == null || Number.isNaN(v)) return;
+    inp.gyro.value = v;
+    inp.gyro.lastEvent = performance.now();
+    if (inp.gyro.base == null) inp.gyro.base = v;
+    inp.gyro.active = true;
+  };
+  let listening = false;
+  const listen = () => {
+    if (listening) return;
+    listening = true;
+    window.addEventListener('deviceorientation', onOrient);
+    // 一部の Android は deviceorientation が null のままで absolute 側だけ値が来る
+    window.addEventListener('deviceorientationabsolute', onOrient);
+  };
+  // 向きが変わったら基準を取り直す
+  const recenterOnRotate = () => { inp.gyro.base = null; };
+  if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', recenterOnRotate);
+  window.addEventListener('orientationchange', recenterOnRotate);
+
+  // iOS 13+ は requestPermission をユーザー操作の中で呼ぶ必要がある
+  inp.needsPermission = () => typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
+  inp.requestGyro = () => {
+    if (!inp.gyro.supported) { inp.gyro.permission = 'unsupported'; inp.gyro.reason = 'no-api'; return Promise.resolve(false); }
+    inp.gyro.reason = null;
+    if (inp.needsPermission()) {
+      let p;
+      // 許可ダイアログはユーザー操作の中で同期的に呼ぶ（間に await を挟まない）
+      try { p = DeviceOrientationEvent.requestPermission(); } catch (e) { inp.gyro.permission = 'blocked'; inp.gyro.reason = 'blocked'; return Promise.resolve(false); }
+      return Promise.resolve(p).then(r => {
+        inp.gyro.permission = r;
+        if (r === 'granted') { listen(); return waitForEvents(); }
+        inp.gyro.reason = 'denied';
+        return false;
+      }).catch((e) => {
+        // NotAllowedError は「ダイアログが出せない」（埋め込み枠の制限・操作の文脈切れ）であって、ユーザーの拒否ではない
+        const blocked = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+        inp.gyro.permission = blocked ? 'blocked' : 'denied'; inp.gyro.reason = blocked ? 'blocked' : 'denied'; return false;
+      });
+    }
+    listen();
+    inp.gyro.permission = 'granted';
+    return waitForEvents();
+  };
+  // 実際にイベントが来るか（PCは来ないことが多い）
+  const waitForEvents = () => new Promise(res => {
+    const t0 = performance.now();
+    const check = () => {
+      if (inp.gyro.lastEvent > t0 - 50 && inp.gyro.value != null) return res(true);
+      if (performance.now() - t0 > 2000) { inp.gyro.reason = inp.gyro.reason || 'no-events'; return res(false); }
+      setTimeout(check, 100);
+    };
+    check();
+  });
+  // 聞くだけなら許可は要らない（iOS は許可されるまでイベントが来ないだけ）。Android 等は最初から使える
+  if (inp.gyro.supported) listen();
+
+  inp.recenter = () => { inp.gyro.base = inp.gyro.value; };
+
+  inp.update = (dt) => {
+    const s = getSettings() || {};
+    let target = 0;
+    const kl = keys.has('ArrowLeft') || keys.has('KeyA');
+    const kr = keys.has('ArrowRight') || keys.has('KeyD');
+    const control = s.control || 'auto';
+    const uiIn = (ui && ui.input) || {};
+    if (inp.override != null) target = inp.override;
+    else if (kl || kr) target = (kr ? 1 : 0) - (kl ? 1 : 0);
+    else if (control !== 'swipe' && inp.gyro.active && inp.gyro.value != null && performance.now() - inp.gyro.lastEvent < 1000) {
+      let d = inp.gyro.value - (inp.gyro.base ?? inp.gyro.value);
+      if (Math.abs(d) < DEAD_DEG) d = 0; else d -= Math.sign(d) * DEAD_DEG;
+      const sens = s.gyroSensitivity ?? 1;
+      target = Math.max(-1, Math.min(1, d / MAX_DEG * sens)) * (s.gyroInvert ? -1 : 1);
+      if (Math.abs(uiIn.tilt || 0) > 0.05) target = uiIn.tilt;
+    } else target = uiIn.tilt || 0;
+    target = Math.max(-1, Math.min(1, target));
+    inp.rawTilt = target;
+    inp.tilt += (target - inp.tilt) * (1 - Math.exp(-dt / 0.12));
+    inp.a = keys.has('KeyZ') || keys.has('KeyJ') || keys.has('ArrowUp') || !!uiIn.a || !!inp.forceA;
+    inp.b = keys.has('KeyX') || keys.has('KeyK') || keys.has('Space') || !!uiIn.b || !!inp.forceB;
+  };
+  inp.consume = () => { const r = { pause: inp.pausePressed, retry: inp.retryPressed }; inp.pausePressed = inp.retryPressed = false; return r; };
+  inp.clearKeys = () => keys.clear();
+  return inp;
+}
