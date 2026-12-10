@@ -44,12 +44,31 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   if (!L.object) scene.add(hemi, sun);
   scene.add(sun.target);
 
+  // 画面サイズの追従。スマホはアドレスバーの出入り・全画面・向き変更でサイズが遅れて確定するので、
+  // イベントだけに頼らず毎フレーム「表示サイズ」と「描画バッファの比」を照合して合わなければ直す。
+  let lastW = 0, lastH = 0, lastDpr = 0;
   const resize = () => {
-    const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
+    const w = Math.max(1, canvas.clientWidth || window.innerWidth), h = Math.max(1, canvas.clientHeight || window.innerHeight);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    lastW = w; lastH = h; lastDpr = window.devicePixelRatio || 1;
+    if (renderer.getPixelRatio() !== dpr * pixelScale) renderer.setPixelRatio(dpr * pixelScale);
     renderer.setSize(w, h, false);
     camera.aspect = w / h; camera.updateProjectionMatrix();
   };
-  window.addEventListener('resize', resize);
+  let pixelScale = 1;
+  const checkSize = () => {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (w !== lastW || h !== lastH || (window.devicePixelRatio || 1) !== lastDpr) return resize();
+    // 描画バッファやカメラの縦横比が表示とずれていたら（横に伸びて見える原因）直す
+    if (w && h && (Math.abs(canvas.width / canvas.height - w / h) > 0.02 || Math.abs(camera.aspect - w / h) > 0.01)) resize();
+  };
+  const resizeLater = () => { resize(); setTimeout(resize, 150); setTimeout(resize, 500); setTimeout(resize, 1200); };
+  window.addEventListener('resize', resizeLater);
+  window.addEventListener('orientationchange', resizeLater);
+  document.addEventListener('fullscreenchange', resizeLater);
+  document.addEventListener('webkitfullscreenchange', resizeLater);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', resizeLater);
+  if (window.ResizeObserver) new ResizeObserver(() => resize()).observe(canvas);
   resize();
 
   // ---- 設定 ----
@@ -374,6 +393,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   let last = performance.now(), acc = 0;
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    checkSize();
     input.update(dt);
     // 許可不要の端末でセンサーが届いたら UI に伝える（スワイプ用パッドを隠す）
     if (!gyroReported && input.gyro.active && ui.setGyroStatus) { gyroReported = true; ui.setGyroStatus('granted'); }
@@ -453,7 +473,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   ui.showScreen('title');
 
   const debug = {
-    G: G_, body, input, renderer, scene,
+    G: G_, body, input, renderer, scene, camAspect: () => camera.aspect.toFixed(3),
     setTilt: (v) => { input.override = v; },
     press: (a, b) => { input.forceA = a; input.forceB = b; },
     teleport: (x, y) => placeCart(x, y),

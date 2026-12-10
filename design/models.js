@@ -617,7 +617,7 @@ export function createCart(THREE, opts = {}) {
     b.disc(G.cyl12, C.brassLight, 0, 0, z, 0.065, 0.08);
     b.disc(G.cyl6, C.copper, 0, 0, z + Math.sign(z) * 0.05, 0.035, 0.04);
   }
-  const topWheelGeo = b.build();
+  const topWheelGeo = wheelGeo;   // 上の車輪も下と同じ丸い車輪
   const TY = CART_DIMS.topWheelY, TB = CART_DIMS.topWheelBase / 2, WY = CART_DIMS.wheelY;
   const mkTop = (x, name) => {
     const g = new T.Group(); g.name = name; g.position.set(x, TY, 0);
