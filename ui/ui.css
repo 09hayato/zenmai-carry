@@ -55,7 +55,7 @@
     linear-gradient(180deg, #fbf4e3, var(--zc-paper));
   border: 4px solid var(--zc-brown); border-radius: 18px;
   box-shadow: inset 0 0 0 3px var(--zc-brass), inset 0 0 0 5px rgba(63,38,22,.25), 0 10px 0 rgba(30,15,6,.35), 0 18px 40px rgba(0,0,0,.45);
-  padding: 26px 30px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto;
+  padding: 26px 30px; max-width: calc(100% - 20px); max-height: calc(100% - 20px); overflow: auto;
 }
 .zc-panel h2 {
   margin: 0 0 16px; font-size: 24px; letter-spacing: .12em; text-align: center; color: var(--zc-brown);
@@ -356,7 +356,7 @@
   .zc-root:not(.zc-rot) .zc-hud .right { width: 100%; justify-content: flex-end; }
   .zc-root:not(.zc-rot) .zc-pad .hint.l { left: 8%; } .zc-root:not(.zc-rot) .zc-pad .hint.r { right: 8%; }
   .zc-root:not(.zc-rot) .zc-rotate { top: 40%; }
-  .zc-root:not(.zc-rot) .zc-result .zc-panel, .zc-root:not(.zc-rot) .zc-settings .zc-panel, .zc-root:not(.zc-rot) .zc-help .zc-panel, .zc-root:not(.zc-rot) .zc-pause .zc-panel { width: calc(100vw - 20px); }
+  .zc-root:not(.zc-rot) .zc-result .zc-panel, .zc-root:not(.zc-rot) .zc-settings .zc-panel, .zc-root:not(.zc-rot) .zc-help .zc-panel, .zc-root:not(.zc-rot) .zc-pause .zc-panel { width: calc(100% - 20px); }
   .zc-root:not(.zc-rot) .zc-set { grid-template-columns: 1fr; gap: 6px; }
   .zc-root:not(.zc-rot) .zc-set label { margin-top: 6px; }
 
@@ -516,3 +516,43 @@
 .zc-root.zc-rot .zc-help .cols { grid-template-columns: 1fr 1fr; }
 .zc-root.zc-rot .zc-result .zc-panel { grid-template-columns: 140px 1fr; }
 .zc-cards { grid-auto-rows: max-content; align-content: start; grid-template-rows: none; }
+
+/* ---------- パネルは常に画面内に収め、中だけスクロール（横持ち・回転表示でも） ---------- */
+.zc-panel { max-height: calc(100% - 20px); overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
+.zc-screen.zc-center, .zc-screen.zc-result { padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+/* 見出しと下のボタン列は固定（スクロールしても見える） */
+.zc-settings .zc-panel > h2, .zc-help .zc-panel > h2, .zc-pause .zc-panel > h2 { position: sticky; top: -26px; z-index: 5; margin: -26px -30px 12px; padding: 22px 30px 8px; background: linear-gradient(180deg, #f6ebd0 80%, rgba(246,235,208,0)); }
+.zc-settings .zc-panel > .zc-btns, .zc-help .zc-panel > .zc-btns { position: sticky; bottom: -26px; z-index: 5; margin: 12px -30px -26px; padding: 14px 30px 20px; background: linear-gradient(0deg, #ecdcb4 80%, rgba(236,220,180,0)); }
+.zc-set { touch-action: pan-y; }
+.zc-root.zc-short .zc-panel { padding: 12px 18px; border-radius: 14px; }
+.zc-root.zc-short .zc-settings .zc-panel > h2, .zc-root.zc-short .zc-help .zc-panel > h2, .zc-root.zc-short .zc-pause .zc-panel > h2 { top: -12px; margin: -12px -18px 6px; padding: 10px 18px 4px; font-size: 18px; }
+.zc-root.zc-short .zc-settings .zc-panel > .zc-btns, .zc-root.zc-short .zc-help .zc-panel > .zc-btns { bottom: -12px; margin: 6px -18px -12px; padding: 8px 18px 10px; }
+.zc-root.zc-short .zc-btn { min-height: 48px; }
+/* 低い画面では設定を2列に */
+.zc-root.zc-short:not(.zc-narrow) .zc-settings .zc-panel { width: min(560px, 96%); }
+.zc-root.zc-short .zc-set { gap: 8px 14px; }
+.zc-root.zc-short .zc-set label small { font-size: 10.5px; }
+.zc-root.zc-short .zc-set .sec { margin-top: 2px; }
+.zc-root.zc-short .zc-set .sec[style] { grid-column: 1 / -1; font-size: 11px; }
+.zc-root.zc-short .zc-help .panel, .zc-root.zc-short .zc-help .zc-panel { width: min(820px, 96%); }
+.zc-root.zc-short .zc-pause .zc-panel { width: min(420px, 96%); }
+
+.zc-root.zc-short .zc-pause .stat { margin: 0 0 8px; }
+.zc-root.zc-short .zc-result .zc-panel { width: min(560px, 98%); padding: 10px 16px; }
+.zc-root.zc-short .zc-result h2 { margin-bottom: 0; }
+.zc-root.zc-short .zc-result .zc-btns { margin-top: 6px; }
+/* 画面幅が狭い（縦持ち）は1列 */
+.zc-root.zc-narrow .zc-set { grid-template-columns: 1fr; }
+.zc-root.zc-short .zc-pause .zc-panel { width: min(520px, 96%); }
+.zc-root.zc-short .zc-pause .zc-panel > .zc-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.zc-root.zc-short .zc-pause .zc-panel > .zc-btns > :first-child, .zc-root.zc-short .zc-pause .zc-panel > .zc-btns > .row { grid-column: 1 / -1; }
+.zc-root.zc-short .zc-pause .zc-panel .zc-btn { font-size: 14px; padding: 6px 8px; }
+.zc-cards, .zc-root.zc-short .zc-cards { max-height: none; flex: 1 1 auto; min-height: 0; }
+.zc-root.zc-short .zc-pause .zc-btns.row { flex-wrap: nowrap; order: 5; }
+.zc-root.zc-short .zc-pause .zc-btns.row .zc-btn { flex: 1 1 0; min-width: 0; }
+.zc-pause .zc-btns.row .zc-btn { flex: 1 1 0; min-width: 0; }
+/* 画面の重なり順：HUD の部品（z-index:1）がパネルの上に出ないように */
+.zc-screen { z-index: 2; }
+.zc-screen.zc-hud { z-index: 1; }
+.zc-screen.zc-pause, .zc-screen.zc-result, .zc-screen.zc-settings, .zc-screen.zc-help { z-index: 4; }
+.zc-root.zc-short .zc-newbest { right: auto; left: 10px; top: 46px; font-size: 13px; padding: 4px 10px; }

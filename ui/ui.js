@@ -423,6 +423,11 @@ export function initUI(root, handlers = {}, opts = {}) {
     fsTried = true; toggleFullscreen(true);
   }, true);
 
+  // 実際の表示高さ（回転中も UI 自身の寸法で測る）で「低い画面」クラスを付ける
+  const fitShort = () => { const h = el.clientHeight, w = el.clientWidth; el.classList.toggle('zc-short', h > 0 && h <= 520); el.classList.toggle('zc-narrow', w > 0 && w <= 560); };
+  try { new ResizeObserver(fitShort).observe(el); } catch { addEventListener('resize', fitShort); }
+  fitShort();
+
   // ---------- 画面の向き（横固定） ----------
   // 横固定：まず screen.orientation.lock('landscape')（全画面中の Android などで有効）を試し、
   // それでも縦の画面なら、回転対象（opts.rotateTarget か root）を90°回して横レイアウトにする。
