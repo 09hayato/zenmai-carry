@@ -8,7 +8,8 @@ import { save } from './save.js';
 
 const STEP = 1 / 120;
 const G = 9.8;
-const MAX_TILT = 22 * Math.PI / 180;
+const MAX_TILT = 26 * Math.PI / 180;   // 画面（世界・カメラ）が傾いて見える最大角
+const PHYS_GAIN = 1.3;                  // 実際の重力の傾きは見た目の角度のこの倍（最大約34°＝5.4m/s²）。見た目より車がよく動くように
 const BREAK_TIME = 1.2;
 const ROTATING = new Set(['seesaw', 'rotor', 'hammer', 'spikes']);
 
@@ -248,7 +249,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
 
     G_.time += dt;
     G_.grace -= dt;
-    const ang = input.tilt * MAX_TILT;
+    const ang = input.tilt * MAX_TILT * PHYS_GAIN;
     G_.gravAngle = ang;
     const world = { colliders: G_.colliders, gx: G * Math.sin(ang), gy: -G * Math.cos(ang), ax: 0, ay: 0 };
     for (const rt of G_.runtimes) {
@@ -271,8 +272,11 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
         const ux = -Math.sin(body.a), uy = Math.cos(body.a);
         const gl = Math.hypot(world.gx, world.gy);
         const dot = (ux * -world.gx + uy * -world.gy) / gl;
-        if (Math.acos(Math.max(-1, Math.min(1, dot))) > 110 * Math.PI / 180) return breakCart('flip');
-      }
+        const lean = Math.acos(Math.max(-1, Math.min(1, dot)));
+        if (lean > 110 * Math.PI / 180) return breakCart('flip');
+        // 箱が横倒しのまま動けない状態は壊れた扱い
+        if (lean > 70 * Math.PI / 180) { G_.flipT = (G_.flipT || 0) + dt; if (G_.flipT > 0.6) return breakCart('flip'); } else G_.flipT = 0;
+      } else G_.flipT = 0;
     }
     if (hitsHazard(body, G_.hazards)) return breakCart('hazard');
     if (body.y < (G_.course.killY ?? -10)) return breakCart('fall');

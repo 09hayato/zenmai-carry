@@ -9,7 +9,10 @@ export const WHEEL_R = 0.32;
 const SLOP = 0.01;
 
 export function createCartBody(opts = {}) {
+  // 車体は幅1.0×高さ1.0の角丸の箱（x ±0.5、y -0.35〜0.65、箱の中心は台車中心の0.15上）。
+  // 四隅・辺の中央・中心に半径0.12の円を置いて箱の形にする。車輪は下の左右（models の wheelL/R の位置）。
   const wx = opts.wheelX ?? 0.55, wy = opts.wheelY ?? -0.15, wr = opts.wheelR ?? WHEEL_R;
+  const rr = 0.12, ex = 0.5 - rr, y0 = -0.35 + rr, y1 = 0.65 - rr, ym = (y0 + y1) / 2;
   return {
     x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0,
     m: 1, I: 0.32,
@@ -17,10 +20,9 @@ export function createCartBody(opts = {}) {
     circles: [
       { lx: -wx, ly: wy, r: wr, wheel: true, id: 'wl' },
       { lx: wx, ly: wy, r: wr, wheel: true, id: 'wr' },
-      { lx: 0, ly: 0.05, r: 0.26, id: 'deck' },
-      { lx: -0.72, ly: 0.1, r: 0.1, id: 'cl' },
-      { lx: 0.72, ly: 0.1, r: 0.1, id: 'cr' },
-      { lx: 0, ly: 0.85, r: 0.3, id: 'head' },
+      { lx: -ex, ly: y0, r: rr, id: 'bl' }, { lx: ex, ly: y0, r: rr, id: 'br' }, { lx: 0, ly: y0, r: rr, id: 'bc' },
+      { lx: -ex, ly: ym, r: rr, id: 'ml' }, { lx: ex, ly: ym, r: rr, id: 'mr' }, { lx: 0, ly: ym, r: rr + 0.05, id: 'mc' },
+      { lx: -ex, ly: y1, r: rr, id: 'top' }, { lx: ex, ly: y1, r: rr, id: 'top' }, { lx: 0, ly: y1, r: rr, id: 'top' },
     ],
     spinL: 0, spinR: 0,
     grounded: false, groundTime: 0, airTime: 0,
@@ -174,7 +176,7 @@ export function stepCart(b, world, dt) {
       const vt = v2.x * tx + v2.y * ty;
       const rt = k.rx * ty - k.ry * tx;
       const invMt = 1 / b.m + (rt * rt) / b.I;
-      let mu = k.c.wheel ? (k.col.grip ?? 0.015) : k.c.id === 'head' ? 0.5 : 0.12;
+      let mu = k.c.wheel ? (k.col.grip ?? 0.015) : k.c.id === 'top' ? 0.5 : 0.12;
       let djt = -vt / invMt;
       const oldt = k.jt; const lim = mu * k.jn;
       k.jt = Math.max(-lim, Math.min(lim, oldt + djt)); djt = k.jt - oldt;
@@ -192,7 +194,7 @@ export function stepCart(b, world, dt) {
     tangential += v.x * tx + v.y * ty;
   }
   if (wheelGround) {
-    const damp = Math.exp(-0.35 * dt);
+    const damp = Math.exp(-0.25 * dt);
     // 相対速度の接線成分だけ減衰させたいが簡略化として全体に軽くかける（面の速度は保つ）
     const k0 = contacts.find(k => k.c.wheel && k.pen >= -0.005);
     const sv = surfVel(k0.col, k0.px, k0.py);
@@ -203,7 +205,7 @@ export function stepCart(b, world, dt) {
   b.grounded = wheelGround > 0;
   // 空中ではネジまるが姿勢を立て直す（ゆるい復元力＋回転の減衰）。縁からゆっくり落ちて一回転するのを防ぐ
   const wheelsOn = new Set(contacts.filter(k => k.c.wheel && k.pen >= -0.005).map(k => k.c.id)).size;
-  const bodyOn = contacts.some(k => k.c.id === 'head' && k.pen >= -0.005);
+  const bodyOn = contacts.some(k => k.c.id === 'top' && k.pen >= -0.005);
   if (wheelsOn < 2 && !bodyOn) {
     const target = Math.atan2(world.gx, -world.gy);
     let d = b.a - target;
