@@ -1,8 +1,18 @@
 // 仕掛けの実行時データ（当たり判定・危険物・動き・partState）
-import { stepAngular } from './physics.js?v=20261210b';
+import { stepAngular } from './physics.js?v=20261210d';
 
 const TAU = Math.PI * 2;
 const seg = (ax, ay, bx, by, owner, extra = {}) => ({ kind: 'seg', ax, ay, bx, by, r: 0, owner, ...extra });
+// 厚み0.3の足場：上面が (x1,y1)-(x2,y2)、下面は進行方向の右手側へ0.3。中心線を0.15ずらした半径0.15のカプセルで表す。
+// 上の車輪と下の車輪の間（隙間約0.46）に足場をはさむ「上下の車輪ではさんだ走行」ができる。
+const SLAB_T = 0.3;
+function slab(x1, y1, x2, y2, owner, extra = {}) {
+  const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
+  const ox = dy / L * SLAB_T / 2, oy = -dx / L * SLAB_T / 2;   // 右手側（下側）へ
+  const col = seg(x1 + ox, y1 + oy, x2 + ox, y2 + oy, owner, { r: SLAB_T / 2, ...extra });
+  col.ox = ox; col.oy = oy;
+  return col;
+}
 const circ = (x, y, r, owner, extra = {}) => ({ kind: 'circle', x, y, r, owner, ...extra });
 
 function baseState() {
@@ -15,7 +25,7 @@ export function createRuntime(part) {
   const st = rt.state;
   switch (part.type) {
     case 'girder': {
-      rt.colliders.push(seg(part.x1, part.y1, part.x2, part.y2, rt));
+      rt.colliders.push(slab(part.x1, part.y1, part.x2, part.y2, rt));
       break;
     }
     case 'conveyor': {
@@ -23,7 +33,7 @@ export function createRuntime(part) {
       const tx = (part.x2 - part.x1) / L, ty = (part.y2 - part.y1) / L;
       const v = { x: tx * (part.speed || 0), y: ty * (part.speed || 0) };
       rt.velAt = () => v;
-      rt.colliders.push(seg(part.x1, part.y1, part.x2, part.y2, rt, { grip: 0.3 }));
+      rt.colliders.push(slab(part.x1, part.y1, part.x2, part.y2, rt, { grip: 0.3 }));
       rt.update = (dt) => { st.t += dt; st.offset.x = 0; };
       break;
     }
@@ -31,7 +41,7 @@ export function createRuntime(part) {
       const dx = part.dx || 0, dy = part.dy || 0, L = Math.hypot(dx, dy) || 1;
       const speed = part.speed || 2;
       let u = 0; const vel = { x: 0, y: 0 };
-      const col = seg(part.x1, part.y1, part.x2, part.y2, rt);
+      const col = slab(part.x1, part.y1, part.x2, part.y2, rt);
       rt.colliders.push(col);
       rt.velAt = () => vel;
       rt.update = (dt, ctx) => {
@@ -44,8 +54,8 @@ export function createRuntime(part) {
         if (Math.abs(du) > 0.01 && !rt.humming) { rt.humming = true; ctx.sfx.play('lift'); }
         if (Math.abs(du) <= 0.01) rt.humming = false;
         st.offset.x = dx * u; st.offset.y = dy * u; st.press = u;
-        col.ax = part.x1 + st.offset.x; col.ay = part.y1 + st.offset.y;
-        col.bx = part.x2 + st.offset.x; col.by = part.y2 + st.offset.y;
+        col.ax = part.x1 + col.ox + st.offset.x; col.ay = part.y1 + col.oy + st.offset.y;
+        col.bx = part.x2 + col.ox + st.offset.x; col.by = part.y2 + col.oy + st.offset.y;
       };
       rt.reset = () => { u = 0; vel.x = vel.y = 0; st.offset.x = st.offset.y = 0; };
       break;
@@ -121,7 +131,7 @@ export function createRuntime(part) {
     }
     case 'crumble': {
       let phase = 'idle', timer = 0, fall = 0, fallV = 0;
-      const col = seg(part.x1, part.y1, part.x2, part.y2, rt);
+      const col = slab(part.x1, part.y1, part.x2, part.y2, rt);
       rt.colliders.push(col);
       rt.touch = (ctx) => { if (phase === 'idle') { phase = 'shake'; timer = 0.8; ctx.sfx.play('crack'); } };
       rt.update = (dt, ctx) => {

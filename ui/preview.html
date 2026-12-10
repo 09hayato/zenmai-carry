@@ -40,6 +40,7 @@ if (params.has('still')) document.head.insertAdjacentHTML('beforeend', '<style>*
 const handlers = {};
 const ui = initUI(document.getElementById('stage'), handlers, { version: 'UI preview', solo: true });
 window.ui = ui;
+if (location.search.includes('resume=1')) ui.setResume({ courseName: '蒸気パイプ回廊', time: 83.5, bolts: 12 });
 
 const COURSES = [
   { id: 'c1', name: 'はじめの歯車室', par: { gold: 90, silver: 120 } },
@@ -73,6 +74,7 @@ function goal() {
 }
 Object.assign(handlers, {
   onStart: id => start(id),
+  onContinue: () => { start('c2', true); g.t = 83.5; g.bolts = 12; ui.setHUD({ time: g.t, bolts: 12, boltsTotal: g.total }); g.running = true; },
   onResume: () => { if (g) g.running = true; },
   onPause: () => { if (g) g.running = false; },
   onRetry: () => { if (g) { g.running = true; ui.toast('チェックポイントから再開'); } },

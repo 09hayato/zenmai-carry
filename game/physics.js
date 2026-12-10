@@ -13,7 +13,7 @@ export function createCartBody(opts = {}) {
   // 足場や障害物は上の車輪と荷台の間を通り抜けられる。上の車輪も下と同じく摩擦で駆動し、逆さのとき上の車輪が地面になる。
   // 剛体の重心（b.x, b.y）は下の車輪と上の車輪のほぼ中間（モデル原点から上へ comY）。円の座標は重心基準。
   const wx = opts.wheelX ?? 0.55, wy = opts.wheelY ?? -0.15, wr = opts.wheelR ?? WHEEL_R;
-  const tx = opts.topX ?? 0.55, ty = opts.topY ?? 1.6, tr = opts.topR ?? WHEEL_R;
+  const tx = opts.topX ?? 0.55, ty = opts.topY ?? 0.95, tr = opts.topR ?? WHEEL_R;
   const com = opts.comY ?? (wy + ty) / 2;
   return {
     x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0, comY: com,
@@ -24,9 +24,10 @@ export function createCartBody(opts = {}) {
       { lx: wx, ly: wy - com, r: wr, wheel: true, id: 'wr' },
       { lx: -tx, ly: ty - com, r: tr, wheel: true, top: true, id: 'tl' },
       { lx: tx, ly: ty - com, r: tr, wheel: true, top: true, id: 'tr' },
-      { lx: 0, ly: 0.05 - com, r: 0.26, id: 'deck' },
-      { lx: -0.72, ly: 0.1 - com, r: 0.1, id: 'cl' },
-      { lx: 0.72, ly: 0.1 - com, r: 0.1, id: 'cr' },
+      // 荷台と角の円の上端は +0.10 以下（下の車輪の上端 +0.17 より低く）。レールの下面に下の車輪が当たる状態を妨げない
+      { lx: 0, ly: -0.05 - com, r: 0.1, id: 'deck' },
+      { lx: -0.72, ly: 0.0 - com, r: 0.1, id: 'cl' },
+      { lx: 0.72, ly: 0.0 - com, r: 0.1, id: 'cr' },
     ],
     spinL: 0, spinR: 0, spinTL: 0, spinTR: 0,
     grounded: false, groundTime: 0, airTime: 0,
@@ -204,7 +205,7 @@ export function stepCart(b, world, dt) {
     tangential += v.x * tx + v.y * ty;
   }
   if (wheelGround) {
-    const damp = Math.exp(-0.25 * dt);
+    const damp = Math.exp(-0.1 * dt);
     // 相対速度の接線成分だけ減衰させたいが簡略化として全体に軽くかける（面の速度は保つ）
     const k0 = contacts.find(k => k.c.wheel && k.pen >= -0.005);
     const sv = surfVel(k0.col, k0.px, k0.py);

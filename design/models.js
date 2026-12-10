@@ -31,7 +31,7 @@ const C = PALETTE;
 // 台車：四角い箱（幅×高さ×奥行き、中心 y=bodyCY、角丸 bodyR）＋左右の車輪。顔は箱の正面中央
 export const CART_DIMS = { wheelR: 0.32, wheelBase: 1.1, wheelY: -0.15, bedTop: 0.07, bedLen: 1.36, height: 1.62,
   // 頭上の車輪（四角い見た目・接地は円 r=wheelR のまま）。バネとアームは見た目だけで当たり判定なし
-  topWheelY: 1.6, topWheelR: 0.32, topWheelBase: 1.1, topWheelSide: 0.27 };
+  topWheelY: 0.95, topWheelR: 0.32, topWheelBase: 1.1, topWheelSide: 0.27 };
 export const PART_DIMS = {
   girderThick: 0.3, depth: 0.6, launcherJump: 0.4, gateWidth: 0.36, gateExtra: 0.2,
   hammerHeadR: 0.45, rotorHubRatio: 0.25, pickupR: 0.6,
@@ -507,8 +507,8 @@ function addTruss(b, L, o = {}) {
   }
 }
 function segFrame(T, x1, y1, x2, y2) {
-  // 上面が上（または右向き）になるように、左→右の向きにそろえる
-  if (x2 < x1 || (x2 === x1 && y2 < y1)) [x1, y1, x2, y2] = [x2, y2, x1, y1];
+  // 厚みは進行方向 (x1,y1)→(x2,y2) の右手側につく（物理と同じ）。右向きなら下。左向きの線（ジェットコースターのレール）は上
+  if (x2 === x1 && y2 < y1) [x1, y1, x2, y2] = [x2, y2, x1, y1];
   const L = Math.hypot(x2 - x1, y2 - y1), a = Math.atan2(y2 - y1, x2 - x1);
   const m = new T.Matrix4().makeRotationZ(a).setPosition(x1, y1, 0);
   return { m, L, a, x1, y1 };
@@ -626,12 +626,12 @@ export function createCart(THREE, opts = {}) {
   const wheelTopL = mkTop(-TB, 'wheelTopL'), wheelTopR = mkTop(TB, 'wheelTopR');
   // アーム＋コイルバネ：荷台の外側（z=±0.46）で下の車軸と上の車軸をつなぐ。足場は |z|<0.3 なので間を素通りできる
   b = builder(T);
-  const ARM_Z = 0.46, y0 = WY + 0.12, y1 = TY - 0.12, cy0 = y0 + 0.28, cy1 = y1 - 0.2;
+  const ARM_Z = 0.46, y0 = WY + 0.12, y1 = TY - 0.12, cy0 = y0 + 0.14, cy1 = y1 - 0.12;
   for (const x of [-TB, TB]) for (const z of [-ARM_Z, ARM_Z]) {
     b.add(G.box, C.ironDark, x, WY, z * 0.97, 0, 0, 0, 0.12, 0.12, 0.08);                       // 下の留め具
     b.add(G.cyl8, C.brass, x, (y0 + cy0) / 2, z, 0, 0, 0, 0.034, cy0 - y0, 0.034);              // 下のロッド
     b.add(G.cyl8, C.brass, x, (cy1 + y1) / 2, z, 0, 0, 0, 0.034, y1 - cy1, 0.034);              // 上のロッド
-    const pts = [], turns = 6;
+    const pts = [], turns = 4;
     for (let i = 0; i <= turns * 14; i++) { const t = i / (turns * 14), a = t * turns * Math.PI * 2; pts.push(new T.Vector3(x + Math.cos(a) * 0.075, cy0 + (cy1 - cy0) * t, z + Math.sin(a) * 0.075)); }
     b.add(new T.TubeGeometry(new T.CatmullRomCurve3(pts), turns * 14, 0.02, 5, false), C.copper, 0, 0, 0);
     b.add(G.cyl8, C.brassLight, x, y1 + 0.12, z, Math.PI / 2, 0, 0, 0.07, 0.06, 0.07);          // 上のハブ

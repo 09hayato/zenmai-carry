@@ -23,5 +23,9 @@ export const save = {
     set('best', all);
     return newBest;
   },
+  // 途中経過（続きから用）。{ courseId, cp, cps, collected, goldgear, breaks, elapsed, savedAt }
+  progress: () => get('progress', null),
+  setProgress: (p) => set('progress', p),
+  clearProgress: () => { try { localStorage.removeItem(P + 'progress'); } catch (e) { /* 無視 */ } },
   unlock(id) { const u = get('unlocked', ['c1']); if (!u.includes(id)) { u.push(id); set('unlocked', u); } },
 };

@@ -1,10 +1,10 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210b';
-import { createRuntime } from './parts.js?v=20261210b';
-import { createInput } from './input.js?v=20261210b';
-import { createSfx } from './sfx.js?v=20261210b';
-import { save } from './save.js?v=20261210b';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210d';
+import { createRuntime } from './parts.js?v=20261210d';
+import { createInput } from './input.js?v=20261210d';
+import { createSfx } from './sfx.js?v=20261210d';
+import { save } from './save.js?v=20261210d';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -175,13 +175,58 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     G_.air = 0;
   }
 
-  function startCourse(id) {
+  // ---- 途中経過の保存と続きから ----
+  function snapshot() {
+    const cps = [], collected = [];
+    G_.runtimes.forEach((rt, i) => {
+      if (rt.type === 'checkpoint' && rt.state.active) cps.push(i);
+      if ((rt.type === 'bolt' || rt.type === 'goldgear') && rt.state.collected) collected.push(i);
+    });
+    return { courseId: G_.course.id, cp: G_.cpIndex, cps, collected, goldgear: G_.goldgear, breaks: G_.breaks, elapsed: Math.round(G_.time * 100) / 100, savedAt: Date.now() };
+  }
+  function saveProgress() {
+    if (!G_.course || !['play', 'broken', 'paused', 'ready'].includes(G_.state)) return;
+    save.setProgress(snapshot());
+    updateResumeUI();
+  }
+  function validProgress(p) {
+    if (!p || !p.courseId) return null;
+    const c = COURSES.find(c => c.id === p.courseId);
+    if (!c) return null;
+    const n = c.parts.length;
+    const okIdx = (i, types) => Number.isInteger(i) && i >= 0 && i < n && types.includes(c.parts[i].type);
+    if (p.cp >= 0 && !okIdx(p.cp, ['checkpoint'])) return null;
+    if (!(p.cps || []).every(i => okIdx(i, ['checkpoint'])) || !(p.collected || []).every(i => okIdx(i, ['bolt', 'goldgear']))) return null;
+    return c;
+  }
+  function updateResumeUI() {
+    if (!ui.setResume) return;
+    const p = save.progress(), c = validProgress(p);
+    if (!c) return ui.setResume(null);
+    const bolts = (p.collected || []).filter(i => c.parts[i].type === 'bolt').length;
+    ui.setResume({ courseId: c.id, courseName: c.name, time: p.elapsed || 0, bolts });
+  }
+  function applyProgress(p) {
+    for (const i of p.cps || []) G_.runtimes[i].state.active = true;
+    for (const i of p.collected || []) {
+      const rt = G_.runtimes[i], pt = G_.parts[i];
+      rt.state.collected = true;
+      if (rt.type === 'bolt') { G_.bolts++; if (rt.batchIndex != null) G_.boltBatch.collect(rt.batchIndex); else if (pt.wrap) pt.wrap.visible = false; }
+      else { G_.goldgear = true; if (pt.wrap) pt.wrap.visible = false; }
+    }
+    G_.goldgear = G_.goldgear || !!p.goldgear;
+    G_.breaks = p.breaks || 0; G_.time = p.elapsed || 0; G_.cpIndex = p.cp ?? -1;
+    if (p.cp >= 0) { const cp = G_.course.parts[p.cp]; G_.respawn = { x: cp.x, y: cp.y }; }
+  }
+
+  function startCourse(id, resume) {
     const course = COURSES.find(c => c.id === id) || COURSES[0];
     if (!course) return;
     buildCourse(course);
     G_.time = 0; G_.simTime = 0; G_.bolts = 0; G_.breaks = 0; G_.goldgear = false; G_.cpIndex = -1;
     G_.respawn = { x: course.spawn.x, y: course.spawn.y };
     G_.signNear.clear();
+    if (resume && validProgress(resume) === course) applyProgress(resume);
     placeCart(G_.respawn.x, G_.respawn.y);
     safe(() => cartVis.reset());
     { const og = cartOrigin(body); G_.camX = og.x; G_.camY = og.y + 1; } G_.camLook = 0;
@@ -192,7 +237,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     G_.state = 'play';
     ui.showScreen('hud');
     updateHUD(true);
-    ui.toast && ui.toast(course.name);
+    ui.toast && ui.toast(resume ? course.name + '　続きから' : course.name);
     if (ui.countdown) {
       G_.state = 'ready';
       const token = G_.startToken = {};
@@ -222,6 +267,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
 
   function finishCourse() {
     G_.state = 'clear'; G_.stateTimer = 1.4;
+    save.clearProgress();
     sfx.play('goal');
     sfx.setRoll(0, false);
   }
@@ -237,9 +283,10 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     const idx = COURSES.indexOf(c);
     if (COURSES[idx + 1]) save.unlock(COURSES[idx + 1].id);
     G_.state = 'menu';
-    const r = { time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, score, medal, newBest, timeBonus };
+    const r = { courseId: c.id, nextId: (COURSES[idx + 1] || {}).id || null, time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, score, medal, newBest, timeBonus };
     G_.lastResult = r;
     pushCourses();
+    updateResumeUI();
     ui.showResult(r);
     ui.showScreen('result');
   }
@@ -258,6 +305,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   function pause() {
     if (G_.state !== 'play' && G_.state !== 'broken' && G_.state !== 'ready') return;
     G_.pausedFrom = G_.state; G_.state = 'paused';
+    saveProgress();
     sfx.setRoll(0, false);
     ui.showScreen('pause');
   }
@@ -331,6 +379,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
           if (hit && !rt.state.active) {
             rt.state.active = true; G_.respawn = { x: rt.part.x, y: rt.part.y }; G_.cpIndex = i;
             sfx.play('checkpoint'); ui.toast && ui.toast('チェックポイント'); ui.flash && ui.flash('check');
+            saveProgress();
           }
           break;
         }
@@ -446,7 +495,14 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     onResume: () => resume(),
     onRetry: () => { if (!G_.course) return; ui.showScreen('hud'); G_.state = 'play'; respawn(); },
     onRestartCourse: () => { if (G_.course) startCourse(G_.course.id); },
-    onQuit: () => { G_.state = 'menu'; sfx.setRoll(0, false); pushCourses(); ui.showScreen('select'); },
+    onQuit: () => { saveProgress(); G_.state = 'menu'; sfx.setRoll(0, false); pushCourses(); updateResumeUI(); ui.showScreen('select'); },
+    // 続きから：保存した途中経過のチェックポイントから再開（UI が先に 'hud' に切り替えて呼ぶ）
+    onContinue: () => {
+      const p = save.progress();
+      if (!validProgress(p)) { save.clearProgress(); updateResumeUI(); ui.toast && ui.toast('続きのデータが見つかりません'); ui.showScreen('select'); return; }
+      sfx.unlock(); if (isTouch) enterFullscreen();
+      startCourse(p.courseId, p);
+    },
     onSettings: (s) => { settings = { ...settings, ...s }; save.setSettings(settings); applySettings(); },
     // ボタン押下の中で同期的に呼ぶこと（iOS の許可ダイアログ）
     // 戻り値は 'granted'|'denied'|'unsupported' の Promise（UI が表示とスワイプ切替に使う）
@@ -472,6 +528,11 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   };
 
   pushCourses();
+  updateResumeUI();
+  // タブを閉じる・隠す時に保存。隠れたらポーズする
+  const onHide = () => { saveProgress(); };
+  window.addEventListener('pagehide', onHide);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { onHide(); if (G_.state === 'play') pause(); } });
   ui.showScreen('title');
 
   const debug = {

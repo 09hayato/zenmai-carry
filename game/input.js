@@ -1,5 +1,5 @@
 // 入力：キーボード・ジャイロ（DeviceOrientation）・UIのタッチ（ui.input）をまとめる
-const DEAD_DEG = 1.5;    // 中央付近のあそび
+const DEAD_DEG = 5;      // ジャイロ：±5°は水平とみなす（超えた分から立ち上げる）
 
 export function createInput(ui, getSettings) {
   const keys = new Set();
@@ -123,7 +123,8 @@ export function createInput(ui, getSettings) {
       if (Math.abs(d) < DEAD_DEG) d = 0; else d -= Math.sign(d) * DEAD_DEG;
       const sens = s.gyroSensitivity ?? 1;
       // 端末の傾き角がそのまま画面の傾き角になる（最大角に達するまで）
-      target = Math.max(-1, Math.min(1, d / maxTiltDeg * sens)) * (s.gyroInvert ? -1 : 1);
+      // 不感帯を引いた角度が最大傾きの約85%に達したら最大（端末を傾けすぎなくても最大傾きになる）
+      target = Math.max(-1, Math.min(1, d / Math.max(15, maxTiltDeg * 0.85) * sens)) * (s.gyroInvert ? -1 : 1);
       if (Math.abs(uiIn.tilt || 0) > 0.05) target = uiIn.tilt;
     } else target = uiIn.tilt || 0;
     if (!(kl || kr) && inp.override == null && maxTiltDeg > 30) inp.keyTilt += (0 - inp.keyTilt) * Math.min(1, dt * 6);

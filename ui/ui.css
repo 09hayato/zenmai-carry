@@ -448,3 +448,18 @@
 .zc-btn svg { width: 20px; height: 20px; flex: none; }
 .zc-gyro-note, .zc-gyro-status { white-space: pre-line; max-width: min(460px, 86vw); }
 .zc-toast { white-space: normal; max-width: min(520px, 92vw); text-align: center; line-height: 1.5; }
+
+.zc-cont { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.zc-cont[hidden] { display: none; }
+.zc-cont-info { text-align: center; font-size: 12.5px; font-weight: 700; color: var(--zc-brown); text-shadow: 0 1px 0 rgba(255,250,240,.9), 0 0 6px rgba(255,250,240,.9); }
+/* 横持ちスマホ（高さが低い）：タイトルのボタンを2列にして収める */
+@media (max-height: 520px) {
+  .zc-title { justify-content: flex-start; overflow-y: auto; gap: 8px; padding: max(10px, env(safe-area-inset-top)) 0 12px; }
+  .zc-logo .key { display: none; }
+  .zc-logo h1 { font-size: 40px; -webkit-text-stroke-width: 5px; }
+  .zc-logo .sub { margin-top: 4px; }
+  .zc-title .zc-btns { width: min(540px, 88vw); display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+  .zc-title .zc-btns .zc-cont { grid-column: 1 / -1; }
+  .zc-gyro-row { gap: 2px; }
+}
+.zc-btn[hidden] { display: none; }

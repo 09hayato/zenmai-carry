@@ -32,7 +32,7 @@ const boot = document.getElementById('boot');
 window.addEventListener('error', e => { err.textContent += e.message + '\n'; });
 try {
   // キャッシュ対策：更新のたびに V を上げる（ホーム画面に追加したアプリは古いファイルを長く保持するため）
-  const V = '20261210b';
+  const V = '20261210d';
   const THREE = await import('three');
   const models = await import('./design/models.js?v=' + V);
   const { COURSES } = await import('./design/courses.js?v=' + V);

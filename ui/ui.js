@@ -87,6 +87,7 @@ export function initUI(root, handlers = {}, opts = {}) {
     const act = b.dataset.act;
     switch (act) {
       case 'play': go('select'); break;
+      case 'continue': if (resume) { if (resume.courseId != null) lastCourse = resume.courseId; go('hud', 'onContinue'); } break;
       case 'help': go('help'); break;
       case 'settings': go('settings'); break;
       case 'back': go(backTo); break;
@@ -99,7 +100,12 @@ export function initUI(root, handlers = {}, opts = {}) {
       case 'quit': go('select', 'onQuit'); break;
       case 'recenter': call('onRecenter'); toast('いまの持ち方を「水平」にしました'); break;
       case 'gyro': requestGyro(); break;
-      case 'next': if (nextId) go('hud', 'onStart', nextId); break;
+      case 'next': {
+        const nx = nextCourse();
+        if (!nx) break;
+        if (nx.unlocked === false) { toast('次のコースはまだ遊べません'); break; }
+        lastCourse = nx.id; go('hud', 'onStart', nx.id); break;
+      }
       case 'rotok': el.classList.add('rot-ok'); break;
       case 'course': {
         const c = courses.find(c => c.id === b.dataset.id);
@@ -113,10 +119,33 @@ export function initUI(root, handlers = {}, opts = {}) {
     if (e.key === 'Escape' && (current === 'settings' || current === 'help')) { e.preventDefault(); e.stopPropagation(); go(backTo); }
   }, true);
 
+  // ---------- つづきから ----------
+  let resume = null;
+  function setResume(r) {
+    resume = r && typeof r === 'object' ? r : null;
+    const box = $('.zc-cont'); box.hidden = !resume;
+    $('[data-k=playbtn]').classList.toggle('sub', !!resume);
+    if (resume) $('[data-k=resume]').textContent = `${resume.courseName ?? ''}　${fmtTime(resume.time)}　ボルト ${resume.bolts ?? 0}`;
+  }
+
   // ---------- コース選択 ----------
-  let courses = [], lastCourse = null, nextId = null;
+  let courses = [], lastCourse = null, resultCourse = null;
+  // 次のコース：リザルトで確定したコースの次を、その時点の courses から探す
+  let resultNext; // undefined=courseId から決める / null=次なし / id=指定
+  const nextCourse = () => {
+    if (resultNext !== undefined) return resultNext === null ? null : courses.find(c => c.id === resultNext) || null;
+    const i = courses.findIndex(c => c.id === (resultCourse ?? lastCourse));
+    return i >= 0 ? courses[i + 1] || null : null;
+  };
+  function refreshNext() {
+    const b = $('[data-s=result] [data-act=next]'); if (!b) return;
+    const nx = nextCourse(); b.hidden = !nx; b.disabled = !!nx && nx.unlocked === false;
+    // 次が無い（最終コース）なら「コース選択」を主ボタンに
+    const q = $('[data-s=result] [data-act=quit]'); if (q) q.classList.toggle('sub', !!nx);
+  }
   function setCourses(list) {
     courses = (list || []).map(c => ({ ...c }));
+    queueMicrotask(refreshNext);
     $('.zc-cards').innerHTML = courses.map((c, i) => {
       const b = c.best || {};
       const best = b.time != null
@@ -178,9 +207,9 @@ export function initUI(root, handlers = {}, opts = {}) {
   function showResult(r = {}) {
     resultTimers.forEach(clearTimeout); resultTimers = [];
     const medal = r.medal || null;
-    const idx = courses.findIndex(c => c.id === lastCourse);
-    const nx = idx >= 0 ? courses[idx + 1] : null;
-    nextId = nx ? nx.id : null;
+    if (r.courseId != null) lastCourse = r.courseId;
+    resultCourse = lastCourse; resultNext = r.nextId;
+    const nx = nextCourse();
     const p = $('[data-s=result] .zc-panel');
     p.innerHTML = `
       <h2>ゴール！</h2>
@@ -199,9 +228,9 @@ export function initUI(root, handlers = {}, opts = {}) {
       </div>
       <div class="zc-newbest">${r.newBest ? '新記録！' : ''}</div>
       <div class="zc-btns row">
-        <button class="zc-btn" data-act="restart">${ICON.redo}もう一度</button>
-        ${nextId ? `<button class="zc-btn" data-act="next" ${nx.unlocked === false && !medal ? 'disabled' : ''}>次のコース${ICON.arrow}</button>` : ''}
-        <button class="zc-btn sub" data-act="quit">コース選択</button>
+        <button class="zc-btn ${nx ? "" : "sub"}" data-act="restart">${ICON.redo}もう一度</button>
+        <button class="zc-btn" data-act="next" ${nx ? '' : 'hidden'} ${nx && nx.unlocked === false ? 'disabled' : ''}>次のコース${ICON.arrow}</button>
+        <button class="zc-btn ${nx ? 'sub' : ''}" data-act="quit">コース選択</button>
       </div>
       <div class="zc-skip">タップで早送り</div>`;
     showScreen('result');
@@ -254,7 +283,7 @@ export function initUI(root, handlers = {}, opts = {}) {
       <div class="sec" style="font-weight:700;letter-spacing:0;color:var(--zc-brown2);border:0;line-height:1.6">iPhone の Safari では全画面にできません。共有ボタン →「ホーム画面に追加」から開くと、上のバーのない全画面で遊べます。</div>
       <div class="sec">傾きの操作</div>
       <label>操作のしかた<small>自動＝センサーが使えればセンサー、だめならスワイプ</small></label>${seg('control', [['auto', '自動'], ['gyro', 'センサー'], ['swipe', 'スワイプ']])}
-      <label>センサーの感度</label>${range('gyroSensitivity', 0.5, 2, 0.1, v => '×' + (+v).toFixed(1))}
+      <label>センサーの感度<small>±5°くらいは水平とみなします</small></label>${range('gyroSensitivity', 0.5, 2, 0.1, v => '×' + (+v).toFixed(1))}
       <label>左右を反対にする</label>${tog('gyroInvert')}
       <label>傾きセンサー<small class="zc-gyro-status" data-k="gyrost2"></small></label>
       <div class="zc-btns row" style="justify-content:flex-end;gap:8px">
@@ -424,7 +453,7 @@ export function initUI(root, handlers = {}, opts = {}) {
     el, input,
     showScreen,
     get screen() { return current; },
-    setCourses, setHUD, showResult, toast, flash, countdown,
+    setCourses, setHUD, showResult, toast, flash, countdown, setResume,
     setTouchVisible(v) { touchForced = v == null ? null : !!v; applyTouchClass(); refreshGyroUI(); updatePad(); },
     getSettings: () => ({ ...settings }),
     setGyroStatus,
@@ -553,7 +582,8 @@ function TEMPLATE(title, version) {
     </div>
     <div class="zc-logo"><div class="key">${ICON.key}</div><h1>${esc(title)}</h1><div class="sub">傾けて　運んで　こわさずに</div></div>
     <div class="zc-btns">
-      <button class="zc-btn" data-act="play">あそぶ</button>
+      <div class="zc-cont" hidden><button class="zc-btn" data-act="continue">つづきから</button><div class="zc-cont-info" data-k="resume"></div></div>
+      <button class="zc-btn" data-act="play" data-k="playbtn">あそぶ</button>
       <button class="zc-btn sub" data-act="help">遊び方</button>
       <button class="zc-btn sub" data-act="settings">設定</button>
     </div>
