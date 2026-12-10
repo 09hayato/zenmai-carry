@@ -29,7 +29,9 @@ const C = PALETTE;
 
 // 当たり判定・配置に使う寸法（game 側と共有）
 // 台車：四角い箱（幅×高さ×奥行き、中心 y=bodyCY、角丸 bodyR）＋左右の車輪。顔は箱の正面中央
-export const CART_DIMS = { wheelR: 0.32, wheelBase: 1.1, wheelY: -0.15, bodyW: 1.0, bodyH: 1.0, bodyD: 0.7, bodyCY: 0.15, bodyR: 0.12, height: 1.4 };
+export const CART_DIMS = { wheelR: 0.32, wheelBase: 1.1, wheelY: -0.15, bedTop: 0.07, bedLen: 1.36, height: 1.62,
+  // 頭上の車輪（四角い見た目・接地は円 r=wheelR のまま）。バネとアームは見た目だけで当たり判定なし
+  topWheelY: 1.6, topWheelR: 0.32, topWheelBase: 1.1, topWheelSide: 0.27 };
 export const PART_DIMS = {
   girderThick: 0.3, depth: 0.6, launcherJump: 0.4, gateWidth: 0.36, gateExtra: 0.2,
   hammerHeadR: 0.45, rotorHubRatio: 0.25, pickupR: 0.6,
@@ -546,80 +548,109 @@ export function createGirderBatch(THREE, parts) {
 export function createCart(THREE, opts = {}) {
   const T = THREE; initModels(T);
   const { G, mat } = K;
-  const BX = CART_DIMS.bodyW, BY = CART_DIMS.bodyH, BZ = CART_DIMS.bodyD, BC = CART_DIMS.bodyCY;
   const root = new T.Group(); root.name = 'KoroCart';
 
-  // --- 箱（角丸の四角い台車。フェルトの縫い目つき） ---
-  const body = new T.Group(); body.name = 'body'; root.add(body);
-  {
-    const rr = CART_DIMS.bodyR, sh = new T.Shape(), x0 = -BX / 2, x1 = BX / 2, y0 = BC - BY / 2, y1 = BC + BY / 2;
-    sh.moveTo(x0 + rr, y0); sh.lineTo(x1 - rr, y0); sh.quadraticCurveTo(x1, y0, x1, y0 + rr); sh.lineTo(x1, y1 - rr); sh.quadraticCurveTo(x1, y1, x1 - rr, y1);
-    sh.lineTo(x0 + rr, y1); sh.quadraticCurveTo(x0, y1, x0, y1 - rr); sh.lineTo(x0, y0 + rr); sh.quadraticCurveTo(x0, y0, x0 + rr, y0);
-    const g = new T.ExtrudeGeometry(sh, { depth: BZ - 0.12, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.05, bevelSegments: 3, curveSegments: 6 });
-    g.translate(0, 0, -(BZ - 0.12) / 2);
-    const uv = g.attributes.uv, pos = g.attributes.position;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / BX + 0.5, (pos.getY(i) - BC) / BY + 0.5);
-    body.add(new T.Mesh(g, K.mat.feltCart));
-  }
-  // 側面の金具（車輪の軸受け）と底の板
+  // --- 荷台 ---
   let b = builder(T);
-  for (const sx of [-1, 1]) {
-    b.disc(G.cyl12, C.brassDark, sx * (BX / 2 + 0.01), CART_DIMS.wheelY, 0, 0.1, 0.12);
-    b.add(G.box, C.brass, sx * (BX / 2 + 0.03), CART_DIMS.wheelY, 0, 0, 0, 0, 0.06, 0.2, 0.34);
-  }
-  b.add(G.box, C.ironDark, 0, BC - BY / 2 - 0.02, 0, 0, 0, 0, BX * 0.7, 0.05, BZ * 0.7);
-  body.add(b.mesh());
+  b.add(G.box, C.wood, 0, 0.015, 0, 0, 0, 0, 1.3, 0.11, 0.6);
+  for (const z of [-0.15, 0, 0.15]) b.add(G.box, C.woodDark, 0, 0.071, z, 0, 0, 0, 1.28, 0.012, 0.014);
+  for (const z of [-0.315, 0.315]) b.add(G.box, C.brass, 0, 0.0, z, 0, 0, 0, 1.36, 0.08, 0.05);
+  for (const x of [-0.68, 0.68]) b.add(G.box, C.copper, x, 0.0, 0, 0, 0, 0, 0.07, 0.13, 0.7);
+  for (const x of [-0.6, -0.2, 0.2, 0.6]) b.disc(G.cyl6, C.brassLight, x, 0.0, 0.345, 0.028, 0.02);
+  for (const x of [-0.55, 0.55]) b.add(G.box, C.iron, x, -0.08, 0, 0, 0, 0, 0.12, 0.1, 0.62);
+  b.add(G.box, C.ironDark, 0, -0.07, 0, 0, 0, 0, 0.9, 0.05, 0.08);
+  // 前のランプ台
+  b.disc(G.cyl12, C.brass, 0.74, 0.1, 0.2, 0.075, 0.1);
+  b.add(G.box, C.brassDark, 0.71, 0.04, 0.2, 0, 0, 0, 0.05, 0.1, 0.05);
+  const bed = b.mesh(); bed.name = 'bed'; root.add(bed);
+  const lamp = new T.Mesh(G.cyl12, mat.lamp);
+  lamp.scale.set(0.055, 0.02, 0.055); lamp.rotation.z = Math.PI / 2; lamp.position.set(0.79, 0.1, 0.2);
+  root.add(lamp);
 
-  // --- 顔（箱の正面の中央。フェルトの目と口） ---
-  const rider = new T.Group(); rider.name = 'face'; rider.position.set(0, BC, BZ / 2 + 0.01);   // CART_DIMS 互換：rider = 顔
-  root.add(rider);
-  const mkEye = (x) => {
-    const g = new T.Group(); g.position.set(x, 0.1, 0);
-    const w = new T.Mesh((G.circle || (G.circle = new T.CircleGeometry(1, 20))), K.mat.faceWhite); w.scale.set(0.15, 0.17, 1); g.add(w);
-    const p = new T.Mesh(G.circle, K.mat.faceDark); p.scale.set(0.085, 0.1, 1); p.position.z = 0.004; g.add(p);
-    const h = new T.Mesh(G.circle, K.mat.faceWhite); h.scale.set(0.03, 0.03, 1); h.position.set(0.03, 0.04, 0.008); g.add(h);
-    rider.add(g); return { g, w, p };
-  };
-  const eyeL = mkEye(-0.22), eyeR = mkEye(0.22);
-  for (const sx of [-1, 1]) { const ch = new T.Mesh(G.circle, K.mat.faceCheek); ch.scale.set(0.09, 0.06, 1); ch.position.set(sx * 0.36, -0.07, 0.002); rider.add(ch); }
-  // 口：糸で縫った線（笑顔・平ら・おどろき）
-  const smileGeo = new T.TubeGeometry(new T.QuadraticBezierCurve3(new T.Vector3(-0.15, -0.1, 0), new T.Vector3(0, -0.24, 0), new T.Vector3(0.15, -0.1, 0)), 10, 0.016, 5, false);
-  const flatGeo = new T.TubeGeometry(new T.LineCurve3(new T.Vector3(-0.1, -0.15, 0), new T.Vector3(0.1, -0.15, 0)), 2, 0.016, 5, false);
-  const mSmile = new T.Mesh(smileGeo, K.mat.faceThread), mFlat = new T.Mesh(flatGeo, K.mat.faceThread);
-  const mO = new T.Mesh(new T.TorusGeometry(0.06, 0.016, 5, 16), K.mat.faceThread); mO.position.set(0, -0.16, 0);
-  const mBig = new T.Mesh(new T.CircleGeometry(0.09, 16, 0, Math.PI), K.mat.faceDark); mBig.rotation.z = Math.PI; mBig.position.set(0, -0.1, 0.002);
-  rider.add(mSmile, mFlat, mO, mBig);
+  // --- 手すり（ネジまるがつかまる棒） ---
+  b = builder(T);
+  for (const x of [-0.34, 0.34]) b.add(G.cyl8, C.brass, x, 0.27, 0.22, 0, 0, 0, 0.028, 0.42, 0.028);
+  b.add(G.cyl8, C.brass, 0, 0.48, 0.22, 0, 0, Math.PI / 2, 0.03, 0.74, 0.03);
+  for (const x of [-0.24, 0.24]) b.add(G.cyl8, C.copper, x, 0.48, 0.22, 0, 0, Math.PI / 2, 0.042, 0.14, 0.042);
+  for (const x of [-0.34, 0.34]) b.add(G.sph, C.brassLight, x, 0.48, 0.22, 0, 0, 0, 0.045, 0.045, 0.045);
+  const handle = b.mesh(); handle.name = 'handle'; root.add(handle);
 
-  // --- アンテナ（上）とゼンマイ（背中） ---
-  const topY = BC + BY / 2;
-  const antenna = new T.Group(); antenna.position.set(0.12, topY + 0.04, 0); root.add(antenna);
+  // --- 車輪（奥と手前の2枚を車軸でつないだ1組 × 2） ---
   b = builder(T);
-  b.add(G.cyl6, C.ironDark, 0, 0.1, 0, 0, 0, 0, 0.012, 0.2, 0.012);
-  b.add(G.cyl8, C.brass, 0, 0.0, 0, 0, 0, 0, 0.04, 0.03, 0.04);
-  antenna.add(b.mesh());
-  const bulb = new T.Mesh(G.sph, new T.MeshBasicMaterial({ color: C.lamp })); bulb.scale.setScalar(0.05); bulb.position.y = 0.22; antenna.add(bulb);
-  const halo = new T.Mesh(G.plane, K.mat.halo); halo.scale.setScalar(0.34); halo.position.y = 0.22; antenna.add(halo);
-  const key = new T.Group(); key.name = 'key'; key.position.set(0, BC + 0.05, -BZ / 2 - 0.02); root.add(key);
-  b = builder(T);
-  b.add(G.cyl8, C.brassDark, 0, 0, -0.04, Math.PI / 2, 0, 0, 0.025, 0.1, 0.025);
-  for (const x of [-0.1, 0.1]) { b.disc(G.cyl16, C.brass, x, 0, -0.1, 0.085, 0.035); b.disc(G.cyl12, C.brassDark, x, 0, -0.1, 0.035, 0.045); }
-  b.add(G.box, C.brass, 0, 0, -0.1, 0, 0, 0, 0.14, 0.05, 0.035);
-  key.add(b.mesh());
-
-  // --- 車輪（左右の外側。ゲーム側が rotation.z を書く） ---
-  b = builder(T);
-  for (const z of [-0.3, 0.3]) {
+  b.add(G.cyl8, C.ironDark, 0, 0, 0, Math.PI / 2, 0, 0, 0.04, 0.8, 0.04);
+  for (const z of [-0.37, 0.37]) {
     b.add(new T.TorusGeometry(0.27, 0.05, 6, 20), C.rubber, 0, 0, z);
     b.add(new T.TorusGeometry(0.215, 0.025, 5, 20), C.brass, 0, 0, z);
     for (let k = 0; k < 3; k++) b.add(G.box, C.brass, 0, 0, z, 0, 0, (k * Math.PI) / 3, 0.43, 0.035, 0.03);
     b.disc(G.cyl12, C.brassLight, 0, 0, z, 0.065, 0.08);
+    b.disc(G.cyl6, C.copper, 0, 0, z + Math.sign(z) * 0.05, 0.035, 0.04);
   }
-  b.add(G.cyl8, C.ironDark, 0, 0, 0, Math.PI / 2, 0, 0, 0.04, 0.64, 0.04);
   const wheelGeo = b.build();
-  const mkWheel = (x, name) => { const g = new T.Group(); g.name = name; g.position.set(x, CART_DIMS.wheelY, 0); g.add(new T.Mesh(wheelGeo, mat.vc)); root.add(g); return g; };
-  const wheelL = mkWheel(-CART_DIMS.wheelBase / 2, 'wheelL'), wheelR = mkWheel(CART_DIMS.wheelBase / 2, 'wheelR');
+  const mkWheel = (x, name) => {
+    const g = new T.Group(); g.name = name; g.position.set(x, CART_DIMS.wheelY, 0);
+    g.add(new T.Mesh(wheelGeo, mat.vc)); root.add(g); return g;
+  };
+  const wheelL = mkWheel(-CART_DIMS.wheelBase / 2, 'wheelL');
+  const wheelR = mkWheel(CART_DIMS.wheelBase / 2, 'wheelR');
 
-  // --- 壊れた時に飛ぶネジ ---
+  // --- 頭上の四角い車輪 2つ＋アーム＋バネ（見た目のみ。上下逆でもそのまま走れる対称な作り） ---
+  const rrShape = (h, r, hole) => {
+    const sh = new T.Shape(), p = (hh, rr, path) => {
+      path.moveTo(-hh + rr, -hh); path.lineTo(hh - rr, -hh); path.quadraticCurveTo(hh, -hh, hh, -hh + rr);
+      path.lineTo(hh, hh - rr); path.quadraticCurveTo(hh, hh, hh - rr, hh); path.lineTo(-hh + rr, hh);
+      path.quadraticCurveTo(-hh, hh, -hh, hh - rr); path.lineTo(-hh, -hh + rr); path.quadraticCurveTo(-hh, -hh, -hh + rr, -hh);
+    };
+    p(h, r, sh);
+    if (hole) { const ph = new T.Path(); p(hole.h, hole.r, ph); sh.holes.push(ph); }
+    return sh;
+  };
+  const extr = (sh, d) => { const g = new T.ExtrudeGeometry(sh, { depth: d, bevelEnabled: false, curveSegments: 4 }); g.translate(0, 0, -d / 2); return g; };
+  const SQ = CART_DIMS.topWheelSide;
+  b = builder(T);
+  b.add(G.cyl8, C.ironDark, 0, 0, 0, Math.PI / 2, 0, 0, 0.04, 0.8, 0.04);
+  const rimG = extr(rrShape(SQ, 0.1, { h: SQ - 0.07, r: 0.04 }), 0.1);
+  const plateG = extr(rrShape(SQ - 0.07, 0.04, { h: SQ - 0.1, r: 0.02 }), 0.07);
+  for (const z of [-0.37, 0.37]) {
+    b.add(rimG, C.rubber, 0, 0, z);
+    b.add(plateG, C.brass, 0, 0, z);
+    for (let k = 0; k < 2; k++) b.add(G.box, C.brass, 0, 0, z, 0, 0, Math.PI / 4 + k * Math.PI / 2, 0.5, 0.035, 0.03);
+    b.disc(G.cyl12, C.brassLight, 0, 0, z, 0.065, 0.08);
+    b.disc(G.cyl6, C.copper, 0, 0, z + Math.sign(z) * 0.05, 0.035, 0.04);
+  }
+  const topWheelGeo = b.build();
+  const TY = CART_DIMS.topWheelY, TB = CART_DIMS.topWheelBase / 2, WY = CART_DIMS.wheelY;
+  const mkTop = (x, name) => {
+    const g = new T.Group(); g.name = name; g.position.set(x, TY, 0);
+    g.add(new T.Mesh(topWheelGeo, mat.vc)); root.add(g); return g;
+  };
+  const wheelTopL = mkTop(-TB, 'wheelTopL'), wheelTopR = mkTop(TB, 'wheelTopR');
+  // アーム＋コイルバネ：荷台の外側（z=±0.46）で下の車軸と上の車軸をつなぐ。足場は |z|<0.3 なので間を素通りできる
+  b = builder(T);
+  const ARM_Z = 0.46, y0 = WY + 0.12, y1 = TY - 0.12, cy0 = y0 + 0.28, cy1 = y1 - 0.2;
+  for (const x of [-TB, TB]) for (const z of [-ARM_Z, ARM_Z]) {
+    b.add(G.box, C.ironDark, x, WY, z * 0.97, 0, 0, 0, 0.12, 0.12, 0.08);                       // 下の留め具
+    b.add(G.cyl8, C.brass, x, (y0 + cy0) / 2, z, 0, 0, 0, 0.034, cy0 - y0, 0.034);              // 下のロッド
+    b.add(G.cyl8, C.brass, x, (cy1 + y1) / 2, z, 0, 0, 0, 0.034, y1 - cy1, 0.034);              // 上のロッド
+    const pts = [], turns = 6;
+    for (let i = 0; i <= turns * 14; i++) { const t = i / (turns * 14), a = t * turns * Math.PI * 2; pts.push(new T.Vector3(x + Math.cos(a) * 0.075, cy0 + (cy1 - cy0) * t, z + Math.sin(a) * 0.075)); }
+    b.add(new T.TubeGeometry(new T.CatmullRomCurve3(pts), turns * 14, 0.02, 5, false), C.copper, 0, 0, 0);
+    b.add(G.cyl8, C.brassLight, x, y1 + 0.12, z, Math.PI / 2, 0, 0, 0.07, 0.06, 0.07);          // 上のハブ
+    b.add(G.sph, C.brassLight, x, y0 - 0.0, z, 0, 0, 0, 0.05, 0.05, 0.05);
+  }
+  const arms = b.mesh(); arms.name = 'springArms'; root.add(arms);
+
+  // --- ネジまる ---
+  const rider = new T.Group(); rider.name = 'Nejimaru';
+  rider.position.set(0, CART_DIMS.bedTop, -0.06);
+  root.add(rider);
+  const R = buildNejimaru(T);
+  rider.add(R.root);
+
+  // GLB 差し替え（Blender＋Mixamo で作った nejimaru.glb を GLTFLoader で読んだもの）
+  let glb = null;
+  if (opts.riderGLTF) glb = attachRiderGLB(T, rider, R, opts.riderGLTF);
+
+  // --- 壊れた時に飛ぶネジ（ふだんは非表示） ---
   const screws = [];
   b = builder(T);
   b.add(G.cyl6, C.brassLight, 0, 0.03, 0, 0, 0, 0, 0.06, 0.04, 0.06);
@@ -627,20 +658,19 @@ export function createCart(THREE, opts = {}) {
   const screwGeo = b.build();
   for (let i = 0; i < 6; i++) { const s = new T.Mesh(screwGeo, mat.vc); s.visible = false; root.add(s); screws.push(s); }
 
-  const pieces = [body, rider, antenna, key, wheelL, wheelR];
+  const pieces = [bed, lamp, handle, wheelL, wheelR, wheelTopL, wheelTopR, arms, R.legs, R.torso, R.head, R.armL, R.armR, R.key];
   const saved = pieces.map((p) => ({ p, parent: p.parent, pos: p.position.clone(), quat: p.quaternion.clone() }));
-  let broken = false;
+  let broken = false, bt = 0;
   const debris = [];
   const gLocal = new T.Vector3(), qInv = new T.Quaternion();
-  let time = 0, lean = 0, look = 0, blinkT = 2.5;
+
+  let time = 0, lean = 0, blinkT = 2.5, cheerT = 0;
   const st = { tilt: 0, speed: 0, airborne: false, state: 'idle' };
-  let mouth = 'smile';
-  const setMouth = (m) => { if (m === mouth) return; mouth = m; mSmile.visible = m === 'smile'; mFlat.visible = m === 'flat'; mO.visible = m === 'o'; mBig.visible = m === 'big'; };
-  setMouth('flat'); setMouth('smile');
 
   function update(dt, s = st) {
     time += dt;
     if (broken) {
+      bt += dt;
       qInv.copy(root.quaternion).invert();
       gLocal.set(0, -12, 0).applyQuaternion(qInv);
       for (const d of debris) {
@@ -651,39 +681,57 @@ export function createCart(THREE, opts = {}) {
       return;
     }
     const state = s.state || 'idle', tilt = s.tilt || 0, sp = s.speed || 0;
-    // 顔は傾きの向きを見る。アンテナは慣性でゆれる。ゼンマイは速いほど速く回る
-    look = damp(look, state === 'panic' ? Math.sin(time * 25) * 0.6 : Math.max(-1, Math.min(1, tilt * 0.8 + sp * 0.06)), 10, dt);
-    rider.position.x = look * 0.03; 
-    key.rotation.z -= dt * (1.2 + Math.abs(sp) * 1.6 + (state === 'cheer' ? 6 : 0));
-    antenna.rotation.z = Math.sin(time * 5) * 0.06 - lean * 0.6 - (s.airborne ? 0.25 : 0) - sp * 0.01;
-    lean = damp(lean, -tilt * 0.2, 8, dt);
-    // 表情
-    let eyeS = 1, eyeY = 1, px = look * 0.035, bulbC = C.lamp;
-    if (state === 'air') { eyeS = 1.25; setMouth('o'); }
-    else if (state === 'cheer') { eyeY = 0.25; setMouth('smile'); bulbC = (Math.floor(time * 6) % 2) ? C.gold : '#ffffff'; }
-    else if (state === 'panic') { eyeS = 1.5; setMouth('big'); bulbC = (Math.floor(time * 10) % 2) ? C.danger : '#ffd0c0'; }
-    else if (state === 'roll') setMouth('smile');
-    else setMouth(Math.sin(time * 0.4) > 0.8 ? 'flat' : 'smile');
-    blinkT -= dt;
-    if (blinkT < 0) { if (blinkT < -0.12) blinkT = 2 + Math.random() * 3; else if (state !== 'cheer') eyeY = 0.1; }
-    for (const e of [eyeL, eyeR]) {
-      e.g.scale.x = damp(e.g.scale.x, eyeS, 16, dt); e.g.scale.y = damp(e.g.scale.y, eyeS * eyeY, 24, dt);
-      e.p.position.x = damp(e.p.position.x, px, 12, dt);
+    // 傾きと逆に体を倒してバランスを取る
+    const leanT = state === 'panic' ? Math.sin(time * 22) * 0.12 : -tilt * 0.22 - Math.max(-0.3, Math.min(0.3, sp * 0.02));
+    lean = damp(lean, leanT, 8, dt);
+    rider.rotation.z = lean;
+    // 背中のゼンマイ：速いほど速く回る
+    R.key.rotation.z -= dt * (1.2 + Math.abs(sp) * 1.6 + (state === 'cheer' ? 6 : 0));
+
+    if (glb) { glb.update(dt, state, tilt); return; }
+
+    const P = R;
+    let hipY = 0.2, headRX = 0, headRZ = 0, headRY = 0.35, armX = -1.35, armZ = 0.12, eyeS = 1, eyeY = 1, bulb = C.lamp;
+    if (state === 'idle') {
+      hipY += Math.sin(time * 2.6) * 0.008; headRZ = Math.sin(time * 1.1) * 0.06; headRY = 0.35 + Math.sin(time * 0.7) * 0.15;
+    } else if (state === 'roll') {
+      hipY += Math.abs(Math.sin(time * (6 + Math.abs(sp) * 2))) * 0.012; headRY = 0.35 * Math.sign(sp || 1) + 0.1;
+    } else if (state === 'air') {
+      hipY += 0.03; armX = -1.9; armZ = 0.5; eyeS = 1.3; headRX = -0.15; bulb = '#fff2b0';
+    } else if (state === 'cheer') {
+      cheerT += dt;
+      hipY += Math.abs(Math.sin(time * 9)) * 0.07; armX = -0.2; armZ = 2.6 + Math.sin(time * 9) * 0.25; eyeY = 0.3; headRY = 0;
+      bulb = (Math.floor(time * 6) % 2) ? C.gold : '#ffffff';
+    } else if (state === 'panic') {
+      headRZ = Math.sin(time * 30) * 0.12; headRY = Math.sin(time * 7) * 0.5; armX = -2.4 + Math.sin(time * 25) * 0.6;
+      armZ = 0.9 + Math.sin(time * 19) * 0.4; eyeS = 1.5; bulb = (Math.floor(time * 10) % 2) ? C.danger : '#ffd0c0';
     }
-    bulb.material.color.set(bulbC);
-    // 箱がちょっと弾む（走行中）
-    body.position.y = state === 'roll' ? Math.abs(Math.sin(time * (6 + Math.abs(sp) * 2))) * 0.012 : 0;
-    rider.position.y = BC + body.position.y;
+    // まばたき
+    blinkT -= dt;
+    if (blinkT < 0) { if (blinkT < -0.12) blinkT = 2 + Math.random() * 3; else if (state !== 'cheer') eyeY = 0.12; }
+    P.hips.position.y = damp(P.hips.position.y, hipY, 14, dt);
+    P.head.rotation.x = damp(P.head.rotation.x, headRX, 10, dt);
+    P.head.rotation.y = damp(P.head.rotation.y, headRY, 6, dt);
+    P.head.rotation.z = damp(P.head.rotation.z, headRZ, 10, dt);
+    P.armL.rotation.x = damp(P.armL.rotation.x, armX, 12, dt); P.armR.rotation.x = P.armL.rotation.x;
+    P.armL.rotation.z = damp(P.armL.rotation.z, -armZ, 12, dt); P.armR.rotation.z = -P.armL.rotation.z;
+    for (const e of P.eyes) { e.scale.x = damp(e.scale.x, eyeS, 16, dt); e.scale.y = damp(e.scale.y, eyeS * eyeY, 22, dt); }
+    P.bulb.material.color.set(bulb);
+    P.antenna.rotation.z = Math.sin(time * 5) * 0.06 - lean * 0.6 - (s.airborne ? 0.2 : 0);
   }
 
   function breakApart() {
     if (broken) return;
-    broken = true; debris.length = 0;
+    broken = true; bt = 0; debris.length = 0;
     root.updateMatrixWorld(true);
     for (const p of pieces) {
       root.attach(p);
       const dir = Math.sign(p.position.x || (Math.random() - 0.5));
-      debris.push({ o: p, v: new T.Vector3(dir * (1.2 + Math.random() * 2.6), 3 + Math.random() * 3.5, (Math.random() - 0.3) * 2.5), w: new T.Vector3((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 14) });
+      debris.push({
+        o: p,
+        v: new T.Vector3(dir * (1.2 + Math.random() * 2.6), 3 + Math.random() * 3.5, (Math.random() - 0.3) * 2.5),
+        w: new T.Vector3((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 14),
+      });
     }
     for (const sc of screws) {
       sc.visible = true; sc.position.set((Math.random() - 0.5) * 0.6, 0.2, (Math.random() - 0.5) * 0.3);
@@ -694,10 +742,10 @@ export function createCart(THREE, opts = {}) {
     broken = false; debris.length = 0;
     for (const s of saved) { s.parent.add(s.p); s.p.position.copy(s.pos); s.p.quaternion.copy(s.quat); }
     for (const sc of screws) sc.visible = false;
-    lean = 0; look = 0;
+    lean = 0; cheerT = 0;
   }
 
-  return { object: root, wheelL, wheelR, rider, update, breakApart, reset, get broken() { return broken; } };
+  return { object: root, wheelL, wheelR, wheelTopL, wheelTopR, rider, update, breakApart, reset, get broken() { return broken; } };
 }
 
 // ネジまる本体（立ち姿。足元 y=0、正面 +Z、身長 約1.05）
@@ -808,6 +856,8 @@ function attachRiderGLB(T, rider, R, gltf) {
     },
   };
 }
+
+
 
 // =====================================================================
 // コースの部品
@@ -1378,7 +1428,7 @@ export function createBackground(THREE, course) {
     const C = (c) => (c.isColor ? c : c1.set(c));
     const L = {
       depth, s, view, group: new T.Group(), gamma: o.gamma ?? 0, pin: !!o.pin,
-      halfW: 0.315 * 2.3 * (D - depth),
+      halfW: 0.315 * 2.3 * (D - depth) * 1.9,
       tri(ax, ay, bx, by, cx, cy, c) { c = C(c).clone(); v(ax, ay, c); v(bx, by, c); v(cx, cy, c); },
       fan(pts, c) { c = C(c).clone(); for (let i = 1; i < pts.length - 1; i++) { v(pts[0][0], pts[0][1], c); v(pts[i][0], pts[i][1], c); v(pts[i + 1][0], pts[i + 1][1], c); } },
       circle(cx, cy, r, c, n = 14) { const p = []; for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; p.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); } L.fan([[cx, cy], ...p, p[0]], c); },
@@ -1421,7 +1471,7 @@ export function createBackground(THREE, course) {
 
   // ---- 空（カメラに付く）----
   const sky = Layer(-120, { pin: true });
-  { const W = 0.315 * 2.6 * (D + 120), H = 0.315 * 2.2 * (D + 120) * 1.2;
+  { const W = 0.315 * 2.6 * (D + 120) * 2, H = 0.315 * 2.2 * (D + 120) * 1.2 * 2;
     const top = new T.Color('#74aeb5'), bot = new T.Color('#b4dcd6'), c = new T.Color(NAT.sky);
     top.lerp(c, 0.25); bot.lerp(c, 0.4);
     const q = (x, y, cc) => sky; // 形だけ
@@ -1462,7 +1512,7 @@ export function createBackground(THREE, course) {
       xs.push(x); ys.push(y); if (up) peaks.push(xs.length - 1);
       x += R(0.16, 0.3) * L.view * (up ? 1 : 0.8); up = !up;
     }
-    const bottom = base - L.view * 2.2, col = new T.Color(colorHex);
+    const bottom = base - L.view * 4.2, col = new T.Color(colorHex);
     L.ridge(xs, ys, bottom, col);
     for (const i of peaks) {
       if (i < 1 || i >= xs.length - 1) continue;
@@ -1507,7 +1557,7 @@ export function createBackground(THREE, course) {
     const ridgeY = (x) => base + A * (0.65 * Math.sin(x * f1 + p1) + 0.35 * Math.sin(x * f2 + p2));
     const xs = [], ys = [], step = Math.max(0.7, 0.05 * L.view);
     for (let x = x0; x <= x1; x += step) { xs.push(x); ys.push(ridgeY(x)); }
-    const bottom = base - L.view * 2.0, col = new T.Color(colorHex);
+    const bottom = base - L.view * 4.2, col = new T.Color(colorHex);
     L.ridge(xs, ys, bottom, col);
     if (o.trees) trees(L, ridgeY, bottom, o.gap, o.size, o.leaves || NAT.leaf, o.stitch);
     L.dash(xs.map((xx, i) => [xx, ys[i] - 0.045 * L.view]), false, L.stitchColor(col), 0.6, 0.42);

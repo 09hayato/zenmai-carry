@@ -112,7 +112,7 @@ function buildCartMode() {
     root, cart,
     update(dt) {
       const tilt = +tiltEl.value, speed = st === 'roll' ? 2.5 : 0;
-      wheelA -= speed / CART_DIMS.wheelR * dt; cart.wheelL.rotation.z = cart.wheelR.rotation.z = wheelA;
+      wheelA -= speed / CART_DIMS.wheelR * dt; cart.wheelL.rotation.z = cart.wheelR.rotation.z = wheelA; cart.wheelTopL.rotation.z = cart.wheelTopR.rotation.z = wheelA;
       cart.update(dt, { tilt, speed, airborne: st === 'air', state: st });
       bg.update(dt, camera);
     },
@@ -264,7 +264,7 @@ const clock = new THREE.Clock(); let fps = 60, acc = 0, frames = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
   world && world.update(dt);
-  const tilt = +tiltEl.value, roll = tilt * 22 * Math.PI / 180;
+  const tilt = +tiltEl.value, roll = tilt * (+q.get('rd') || 22) * Math.PI / 180;
   if (mode === 'cart') {
     camera.position.set(view.x + Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist, view.y + Math.sin(view.pitch) * view.dist, Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist);
     camera.lookAt(view.x, view.y, 0);

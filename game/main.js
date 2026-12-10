@@ -1,6 +1,6 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js';
 import { createRuntime } from './parts.js';
 import { createInput } from './input.js';
 import { createSfx } from './sfx.js';
@@ -8,7 +8,7 @@ import { save } from './save.js';
 
 const STEP = 1 / 120;
 const G = 9.8;
-const MAX_TILT = 26 * Math.PI / 180;   // 画面（世界・カメラ）が傾いて見える最大角
+const DEFAULT_MAX_TILT = 26;            // 度。画面（世界・カメラ）が傾いて見える最大角。course.maxTilt で変えられる
 const PHYS_GAIN = 1.3;                  // 実際の重力の傾きは見た目の角度のこの倍（最大約34°＝5.4m/s²）。見た目より車がよく動くように
 const BREAK_TIME = 1.2;
 const ROTATING = new Set(['seesaw', 'rotor', 'hammer', 'spikes']);
@@ -75,7 +75,11 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   const cartVis = models.createCart(THREE);
   scene.add(cartVis.object);
   const wl = cartVis.wheelL && cartVis.wheelL.position;
-  const body = createCartBody(wl ? { wheelX: Math.abs(wl.x) || 0.55, wheelY: wl.y } : {});
+  const wtl = (cartVis.wheelTopL || cartVis.wheelTL) && (cartVis.wheelTopL || cartVis.wheelTL).position;
+  const body = createCartBody({
+    ...(wl ? { wheelX: Math.abs(wl.x) || 0.55, wheelY: wl.y } : {}),
+    ...(wtl ? { topX: Math.abs(wtl.x) || 0.55, topY: wtl.y } : {}),
+  });
 
   // ---- 状態 ----
   const G_ = {
@@ -84,7 +88,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     time: 0, simTime: 0, bolts: 0, boltsTotal: 0, breaks: 0, goldgear: false,
     respawn: { x: 0, y: 0 }, cpIndex: -1, stateTimer: 0, grace: 0,
     gravAngle: 0, signNear: new Set(), lastImpact: 0, air: 0,
-    camX: 0, camY: 0, camLook: 0, hudT: 0, pausedFrom: null,
+    camX: 0, camY: 0, camLook: 0, hudT: 0, pausedFrom: null, maxTilt: DEFAULT_MAX_TILT * Math.PI / 180, maxTiltDeg: DEFAULT_MAX_TILT,
   };
 
   applySettings();
@@ -145,7 +149,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   }
 
   function placeCart(x, y) {
-    Object.assign(body, { x, y: y + 0.55, a: 0, vx: 0, vy: 0, w: 0, spinRate: 0 });
+    Object.assign(body, { x, y: y + 0.47 + 0.08 + body.comY, a: 0, vx: 0, vy: 0, w: 0, spinRate: 0, spinRateT: 0 });
     G_.grace = 0.4;
     G_.air = 0;
   }
@@ -159,7 +163,10 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     G_.signNear.clear();
     placeCart(G_.respawn.x, G_.respawn.y);
     safe(() => cartVis.reset());
-    G_.camX = body.x; G_.camY = body.y + 1; G_.camLook = 0;
+    { const og = cartOrigin(body); G_.camX = og.x; G_.camY = og.y + 1; } G_.camLook = 0;
+    G_.maxTiltDeg = course.maxTilt ?? DEFAULT_MAX_TILT;
+    G_.maxTilt = G_.maxTiltDeg * Math.PI / 180;
+    input.maxTiltDeg = G_.maxTiltDeg; input.keyTilt = 0;
     input.tilt = 0; input.gyro.base = null; // 開始時の姿勢を基準に
     G_.state = 'play';
     ui.showScreen('hud');
@@ -249,12 +256,13 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
 
     G_.time += dt;
     G_.grace -= dt;
-    const ang = input.tilt * MAX_TILT * PHYS_GAIN;
+    const ang = input.tilt * G_.maxTilt * (G_.maxTiltDeg > DEFAULT_MAX_TILT + 4 ? 1 : PHYS_GAIN);
     G_.gravAngle = ang;
+    const og0 = cartOrigin(body);
     const world = { colliders: G_.colliders, gx: G * Math.sin(ang), gy: -G * Math.cos(ang), ax: 0, ay: 0 };
     for (const rt of G_.runtimes) {
       if (!rt.force) continue;
-      const f = rt.force(body.x, body.y);
+      const f = rt.force(og0.x, og0.y);
       if (f) { world.ax += f.x; world.ay += f.y; }
     }
     const wasAir = !body.grounded;
@@ -265,6 +273,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     for (const col of r.wheelCols) if (col.owner && col.owner.touch) col.owner.touch(ctx);
     if (body.grounded) { if (wasAir && G_.air > 0.15) sfx.play('land', r.impact); G_.air = 0; } else G_.air += dt;
 
+    const og1 = cartOrigin(body);
     // 破損判定
     if (G_.grace <= 0) {
       if (r.impact > BREAK_SPEED) return breakCart('impact');
@@ -274,18 +283,18 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
         const dot = (ux * -world.gx + uy * -world.gy) / gl;
         const lean = Math.acos(Math.max(-1, Math.min(1, dot)));
         if (lean > 110 * Math.PI / 180) return breakCart('flip');
-        // 箱が横倒しのまま動けない状態は壊れた扱い
-        if (lean > 70 * Math.PI / 180) { G_.flipT = (G_.flipT || 0) + dt; if (G_.flipT > 0.6) return breakCart('flip'); } else G_.flipT = 0;
+        // 荷台が横倒しのまま車輪も着かず動けない状態は壊れた扱い（車輪が接地している間は適用しない）
+        if (lean > 70 * Math.PI / 180 && !body.grounded) { G_.flipT = (G_.flipT || 0) + dt; if (G_.flipT > 0.6) return breakCart('flip'); } else G_.flipT = 0;
       } else G_.flipT = 0;
     }
     if (hitsHazard(body, G_.hazards)) return breakCart('hazard');
-    if (body.y < (G_.course.killY ?? -10)) return breakCart('fall');
+    if (og1.y < (G_.course.killY ?? -10)) return breakCart('fall');
 
     // 取得物・チェックポイント・ゴール・看板
     for (const p of G_.parts) {
       const rt = p.rt;
       if (!rt.trigger) continue;
-      const hit = rt.trigger(body.x, body.y);
+      const hit = rt.trigger(og1.x, og1.y);
       switch (rt.type) {
         case 'bolt':
           if (hit) {
@@ -320,10 +329,14 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   function render(dt) {
     // 台車
     const o = cartVis.object;
-    o.position.set(body.x, body.y, 0);
+    const org = cartOrigin(body);
+    o.position.set(org.x, org.y, 0);
     o.rotation.z = body.a;
     if (cartVis.wheelL) cartVis.wheelL.rotation.z = body.spinL;
     if (cartVis.wheelR) cartVis.wheelR.rotation.z = body.spinR;
+    const wTL = cartVis.wheelTopL || cartVis.wheelTL, wTR = cartVis.wheelTopR || cartVis.wheelTR;
+    if (wTL) wTL.rotation.z = body.spinTL;
+    if (wTR) wTR.rotation.z = body.spinTR;
     const speed = Math.hypot(body.vx, body.vy);
     const st = G_.state === 'broken' ? 'panic' : G_.state === 'clear' ? 'cheer' : !body.grounded ? 'air' : speed > 0.3 ? 'roll' : 'idle';
     safe(() => cartVis.update(dt, { tilt: input.tilt, speed, airborne: !body.grounded, state: st }));
@@ -343,12 +356,12 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     // カメラ：先読み追従＋重力と同じだけロール
     const look = Math.max(-3, Math.min(3, body.vx * 0.45));
     G_.camLook += (look - G_.camLook) * (1 - Math.exp(-dt * 2));
-    const tx = body.x + G_.camLook, ty = body.y + 1.2 + Math.max(-1.5, Math.min(1.5, body.vy * 0.12));
+    const tx = org.x + G_.camLook, ty = org.y + 1.2 + Math.max(-1.5, Math.min(1.5, body.vy * 0.12));
     const k = 1 - Math.exp(-dt * 5);
     G_.camX += (tx - G_.camX) * k; G_.camY += (ty - G_.camY) * k;
     const dist = camera.aspect < 1 ? 15 / Math.pow(camera.aspect, 0.75) : 15;
     camera.position.set(G_.camX, G_.camY + 0.8, dist);
-    camera.rotation.set(-0.05, 0, input.tilt * MAX_TILT);
+    camera.rotation.set(-0.05, 0, input.tilt * G_.maxTilt);
     sun.position.set(G_.camX + sunOff.x, G_.camY + sunOff.y, sunOff.z);
     sun.target.position.set(G_.camX, G_.camY, 0);
     if (G_.boltBatch) safe(() => G_.boltBatch.update(dt));

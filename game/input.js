@@ -1,11 +1,11 @@
 // 入力：キーボード・ジャイロ（DeviceOrientation）・UIのタッチ（ui.input）をまとめる
-const MAX_DEG = 25;      // この角度で傾き 1.0
 const DEAD_DEG = 1.5;    // 中央付近のあそび
 
 export function createInput(ui, getSettings) {
   const keys = new Set();
   const inp = {
-    tilt: 0,            // なめらか後（-1..1）
+    tilt: 0,            // なめらか後（-1..1）。1.0 = コースの maxTilt（度）
+    keyTilt: 0, maxTiltDeg: 26,
     rawTilt: 0,
     a: false, b: false,
     pausePressed: false, retryPressed: false,
@@ -102,19 +102,32 @@ export function createInput(ui, getSettings) {
   inp.update = (dt) => {
     const s = getSettings() || {};
     let target = 0;
+    const maxTiltDeg = inp.maxTiltDeg || 26;
     const kl = keys.has('ArrowLeft') || keys.has('KeyA');
     const kr = keys.has('ArrowRight') || keys.has('KeyD');
     const control = s.control || 'auto';
     const uiIn = (ui && ui.input) || {};
     if (inp.override != null) target = inp.override;
-    else if (kl || kr) target = (kr ? 1 : 0) - (kl ? 1 : 0);
+    else if (kl || kr) {
+      const dir = (kr ? 1 : 0) - (kl ? 1 : 0);
+      if (maxTiltDeg > 30) {
+        // 大きく傾けるコース：押している間なめらかに増える（約110°/秒）。反対を押すと速く戻る
+        const rate = 110 / maxTiltDeg;
+        const back = Math.sign(inp.keyTilt) !== dir && inp.keyTilt !== 0 ? 2.5 : 1;
+        inp.keyTilt = Math.max(-1, Math.min(1, inp.keyTilt + dir * rate * back * dt));
+        target = inp.keyTilt;
+      } else { target = dir; inp.keyTilt = dir; }
+    }
     else if (control !== 'swipe' && inp.gyro.active && inp.gyro.value != null && performance.now() - inp.gyro.lastEvent < 1000) {
       let d = inp.gyro.value - (inp.gyro.base ?? inp.gyro.value);
       if (Math.abs(d) < DEAD_DEG) d = 0; else d -= Math.sign(d) * DEAD_DEG;
       const sens = s.gyroSensitivity ?? 1;
-      target = Math.max(-1, Math.min(1, d / MAX_DEG * sens)) * (s.gyroInvert ? -1 : 1);
+      // 端末の傾き角がそのまま画面の傾き角になる（最大角に達するまで）
+      target = Math.max(-1, Math.min(1, d / maxTiltDeg * sens)) * (s.gyroInvert ? -1 : 1);
       if (Math.abs(uiIn.tilt || 0) > 0.05) target = uiIn.tilt;
     } else target = uiIn.tilt || 0;
+    if (!(kl || kr) && inp.override == null && maxTiltDeg > 30) inp.keyTilt += (0 - inp.keyTilt) * Math.min(1, dt * 6);
+    else if (!(kl || kr)) inp.keyTilt = 0;
     target = Math.max(-1, Math.min(1, target));
     inp.rawTilt = target;
     inp.tilt += (target - inp.tilt) * (1 - Math.exp(-dt / 0.12));
