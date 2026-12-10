@@ -1,10 +1,10 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210g';
-import { createRuntime } from './parts.js?v=20261210g';
-import { createInput } from './input.js?v=20261210g';
-import { createSfx } from './sfx.js?v=20261210g';
-import { save } from './save.js?v=20261210g';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210k';
+import { createRuntime } from './parts.js?v=20261210k';
+import { createInput } from './input.js?v=20261210k';
+import { createSfx } from './sfx.js?v=20261210k';
+import { save } from './save.js?v=20261210k';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -16,7 +16,15 @@ const CHUNK_W = 40;        // girder をまとめる幅(m)
 const ACT_X = 60, ACT_Y = 50; // この距離より遠い仕掛けは更新・描画しない
 
 export async function startGame({ canvas, ui, models, courses, THREE }) {
-  const COURSES = Array.isArray(courses) ? courses : (courses.COURSES || courses.default || []);
+  const NORMAL = Array.isArray(courses) ? courses : (courses.COURSES || courses.default || []);
+  const URA = (!Array.isArray(courses) && courses.COURSES_URA) || [];
+  URA.forEach(c => { c.ura = true; });
+  const COURSES = [...NORMAL, ...URA.filter(u => !NORMAL.some(n => n.id === u.id))];
+  // スキン（車とネジまるの見た目）。colors はデザイン側 createCart(THREE, skin) が使う
+  const SKINS = [
+    { id: 'default', name: 'ふつう', price: 0, colors: null },
+    { id: 'peach', name: '桃色フェルト', price: 60, colors: { body: 0xf2a7b5, cream: 0xf3ead2, rim: 0xf08aa0, head: 0xf2a7b5, belly: 0xffffff } },
+  ];
 
   // ---- 描画 ----
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -36,6 +44,15 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     sun.position.set(-6, 12, 10);
   }
   const sunOff = sun.position.clone();
+  // コースの theme（forest_night など）でライトの色・強さを切り替える。theme なしなら既定に戻る
+  function applyLightTheme(theme) {
+    if (!models.createLights) return;
+    const N = safe(() => models.createLights(THREE, theme));
+    if (!N || !N.key) return;
+    if (hemi && N.hemi) { hemi.color.copy(N.hemi.color); hemi.groundColor.copy(N.hemi.groundColor); hemi.intensity = N.hemi.intensity; }
+    sun.color.copy(N.key.color); sun.intensity = N.key.intensity;
+    if (L.rim && N.rim) { L.rim.color.copy(N.rim.color); L.rim.intensity = N.rim.intensity; }
+  }
   if (models.SCENE_COLORS) {
     const sc = models.SCENE_COLORS;
     if (sc.background) scene.background = new THREE.Color(sc.background);
@@ -75,7 +92,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   resize();
 
   // ---- 設定 ----
-  const DEFAULTS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto', orientation: 'auto' };
+  const DEFAULTS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto', orientation: 'auto', tiltSmooth: 0 };
   let settings = { ...DEFAULTS, ...(save.settings() || {}), ...safe(() => ui.getSettings && ui.getSettings()) };
   const sfx = createSfx();
   const applySettings = () => {
@@ -94,7 +111,8 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   let gyroReported = false;
 
   // ---- 台車 ----
-  const cartVis = models.createCart(THREE);
+  const skinOf = (id) => SKINS.find(s => s.id === id) || SKINS[0];
+  let cartVis = models.createCart(THREE, skinOf(save.skins().equipped));
   scene.add(cartVis.object);
   const wl = cartVis.wheelL && cartVis.wheelL.position;
   const wtl = (cartVis.wheelTopL || cartVis.wheelTL) && (cartVis.wheelTopL || cartVis.wheelTL).position;
@@ -238,6 +256,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     const course = COURSES.find(c => c.id === id) || COURSES[0];
     if (!course) return;
     buildCourse(course);
+    applyLightTheme(course.theme);
     G_.time = 0; G_.simTime = 0; G_.bolts = 0; G_.breaks = 0; G_.goldgear = false; G_.cpIndex = -1;
     G_.respawn = { x: course.spawn.x, y: course.spawn.y };
     G_.signNear.clear();
@@ -255,7 +274,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     G_.maxTiltDeg = course.maxTilt ?? DEFAULT_MAX_TILT;
     G_.maxTilt = G_.maxTiltDeg * Math.PI / 180;
     input.maxTiltDeg = G_.maxTiltDeg; input.keyTilt = 0;
-    input.tilt = 0; input.gyro.base = null; // 開始時の姿勢を基準に
+    input.tilt = 0; input.visTilt = 0; input.gyro.base = null; // 開始時の姿勢を基準に
     G_.state = 'play';
     ui.showScreen('hud');
     updateHUD(true);
@@ -301,12 +320,12 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     const medal = t <= par.gold ? 'gold' : t <= par.silver ? 'silver' : 'bronze';
     const timeBonus = Math.max(0, Math.round((par.silver - t) * 5));
     const score = G_.bolts * 10 + (G_.goldgear ? 200 : 0) + (G_.breaks === 0 ? 300 : 0) + timeBonus;
-    const newBest = save.record(c.id, { time: t, score, medal });
-    const idx = COURSES.indexOf(c);
+    const newBest = save.record(c.id, { time: t, score, medal, bolts: G_.bolts });
+    const idx = NORMAL.indexOf(c);
     G_.state = 'menu';
-    const r = { courseId: c.id, nextId: (COURSES[idx + 1] || {}).id || null, time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, score, medal, newBest, timeBonus };
+    const r = { courseId: c.id, nextId: c.ura ? null : ((NORMAL[idx + 1] || {}).id || null), time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, score, medal, newBest, timeBonus, boltsGained: G_.bolts, boltsMax: (save.best()[c.id] || {}).bolts || G_.bolts };
     G_.lastResult = r;
-    pushCourses();
+    pushCourses(); pushWallet();
     updateResumeUI();
     ui.showResult(r);
     ui.showScreen('result');
@@ -315,11 +334,38 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   function pushCourses() {
     // 解放は best から計算する：最初のコース、または1つ前のコースをクリア済み（旧セーブの unlocked 一覧も有効）
     const best = save.best(), un = save.unlocked();
-    ui.setCourses(COURSES.map((c, i) => ({
-      id: c.id, name: c.name, world: c.world ?? 1, theme: c.theme || null, desc: c.desc,
-      unlocked: i === 0 || !!best[COURSES[i - 1].id] || un.includes(c.id),
-      best: best[c.id] || null,
-    })));
+    const gold = {};
+    NORMAL.forEach(c => { if (best[c.id] && best[c.id].medal === 'gold') gold[c.world ?? 1] = (gold[c.world ?? 1] || 0) + 1; });
+    ui.setCourses(COURSES.map((c) => {
+      const w = c.world ?? 1;
+      let unlocked;
+      if (c.ura) unlocked = (gold[w] || 0) >= (c.needGold ?? 5);
+      else { const i = NORMAL.indexOf(c); unlocked = i === 0 || !!best[NORMAL[i - 1].id] || un.includes(c.id); }
+      return {
+        id: c.id, name: c.name, world: w, theme: c.theme || null, desc: c.desc, unlocked, best: best[c.id] || null,
+        ...(c.ura ? { ura: true, needGold: c.needGold ?? 5, goldCount: gold[w] || 0 } : {}),
+      };
+    }));
+    pushWallet();
+  }
+
+  // ---- ボルトとスキン ----
+  function wallet() {
+    const best = save.best(), sk = save.skins();
+    let total = 0; for (const k in best) total += best[k].bolts || 0;
+    return { bolts: Math.max(0, total - sk.spent), sk };
+  }
+  function pushWallet() {
+    if (!ui.setWallet) return;
+    const { bolts, sk } = wallet();
+    ui.setWallet({ bolts, skins: SKINS.map(s => ({ id: s.id, name: s.name, price: s.price, colors: s.colors, owned: sk.owned.includes(s.id), equipped: sk.equipped === s.id })) });
+  }
+  function applySkin() {
+    const old = cartVis;
+    scene.remove(old.object);
+    cartVis = models.createCart(THREE, skinOf(save.skins().equipped));
+    scene.add(cartVis.object);
+    safe(() => cartVis.reset());
   }
 
   function updateHUD(force) {
@@ -328,17 +374,17 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     ui.setHUD({ time: G_.time, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear });
   }
 
-  function pause() {
+  function pause(reason) {
     if (G_.state !== 'play' && G_.state !== 'broken' && G_.state !== 'ready') return;
-    G_.pausedFrom = G_.state; G_.state = 'paused';
+    G_.pausedFrom = G_.state; G_.state = 'paused'; input.frozen = true;
     saveProgress();
     sfx.setRoll(0, false);
-    ui.showScreen('pause');
+    ui.showScreen('pause', reason ? { reason } : undefined);
   }
   function resume() {
     if (G_.state !== 'paused') return;
     G_.state = (G_.pausedFrom === 'ready' ? 'play' : G_.pausedFrom) || 'play';
-    input.clearKeys();
+    input.frozen = false; input.tilt = 0; input.visTilt = 0; input.keyTilt = 0; input.clearKeys();
     ui.showScreen('hud');
   }
 
@@ -491,7 +537,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     G_.camX += (tx - G_.camX) * k; G_.camY += (ty - G_.camY) * k;
     const dist = camera.aspect < 1 ? 15 / Math.pow(camera.aspect, 0.75) : 15;
     camera.position.set(G_.camX, G_.camY + 0.8, dist);
-    camera.rotation.set(-0.05, 0, input.tilt * G_.maxTilt);
+    camera.rotation.set(-0.05, 0, (input.visTilt ?? input.tilt) * G_.maxTilt);
     sun.position.set(G_.camX + sunOff.x, G_.camY + sunOff.y, sunOff.z);
     sun.target.position.set(G_.camX, G_.camY, 0);
     if (G_.boltBatch) safe(() => G_.boltBatch.update(dt));
@@ -597,6 +643,17 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     },
     onRecenter: () => { input.recenter(); },
     onPause: () => pause(),
+    onBuySkin: (id) => {
+      const s = SKINS.find(s => s.id === id); if (!s) return 'owned';
+      const { bolts, sk } = wallet();
+      if (sk.owned.includes(id)) return 'owned';
+      if (bolts < s.price) return 'poor';
+      sk.owned.push(id); sk.spent += s.price; save.setSkins(sk); pushWallet(); return 'ok';
+    },
+    onEquipSkin: (id) => {
+      const sk = save.skins(); if (!sk.owned.includes(id)) return 'poor';
+      sk.equipped = id; save.setSkins(sk); applySkin(); pushWallet(); return 'ok';
+    },
     // UI が画面を90°回した／戻した（画面の向き「横固定」）
     onRotate: () => { input.gyro.base = null; resizeLater(); },
   };
@@ -606,7 +663,9 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   // タブを閉じる・隠す時に保存。隠れたらポーズする
   const onHide = () => { saveProgress(); };
   window.addEventListener('pagehide', onHide);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { onHide(); if (G_.state === 'play') pause(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { onHide(); pause('away'); } });
+  window.addEventListener('pagehide', () => pause('away'));
+  window.addEventListener('blur', () => pause('away'));
   ui.showScreen('title');
 
   const debug = {

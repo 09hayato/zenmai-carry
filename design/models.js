@@ -9,6 +9,7 @@
 // partState（ゲーム本体の取り決め）：{ t, offset:{x,y}, angle, open, press, shake, fallen, active, collected }
 //   update(dt) を partState なしで呼ぶと、プレビュー用に自分で動く（デモ動作）。
 
+import { getSkin } from './skins.js?v=20261210i';
 import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261210g';   // UI と共通のフェルト＋縫い目（canvas 生成）
 
 
@@ -550,7 +551,26 @@ export function createGirderBatch(THREE, parts) {
 // 台車「コロ車」＋ロボ「ネジまる」
 // 原点 = 車体中心。+X 進行右、手前 +Z。wheelL/wheelR の position が車輪の中心（game が rotation.z を書く）
 // =====================================================================
-export function createCart(THREE, opts = {}) {
+// skin：スキン（skins.js の要素か id）。省略で既定。色は車の組み立ての間だけ PALETTE を差し替えて頂点色に焼き込む
+export function createCart(THREE, skin) {
+  const sk = typeof skin === 'string' ? getSkin(skin) : (skin || getSkin('default'));
+  const map = sk.colors ? skinMap(sk.colors) : {};
+  const saved = { ...C };
+  try { Object.assign(C, map); return createCartInner(THREE, {}); } finally { Object.assign(C, saved); }
+}
+// skin.colors = {body, cream, rim, head, belly}（0xRRGGBB）→ PALETTE の差し替え表
+function skinMap(c) {
+  const hx = (n) => '#' + (typeof n === 'number' ? n.toString(16).padStart(6, '0') : String(n).replace('#', ''));
+  const mix = (n, t, k) => { const v = parseInt(hx(n).slice(1), 16); const o = [16, 8, 0].map((s) => { const x = (v >> s) & 255; return Math.round(x + (t - x) * k); }); return '#' + o.map((x) => x.toString(16).padStart(2, '0')).join(''); };
+  const m = {};
+  if (c.body != null) { m.wood = hx(c.body); m.woodDark = mix(c.body, 0, 0.22); m.copper = mix(c.body, 0, 0.12); }
+  if (c.rim != null) { m.brass = hx(c.rim); m.brassLight = mix(c.rim, 255, 0.45); m.brassDark = mix(c.rim, 0, 0.25); }
+  if (c.cream != null) m.cream = hx(c.cream);
+  if (c.head != null) m.enamel = hx(c.head);
+  if (c.belly != null) { m.paint = hx(c.belly); m.paintDark = mix(c.belly, 0, 0.12); }
+  return m;
+}
+function createCartInner(THREE, opts = {}) {
   const T = THREE; initModels(T);
   const { G, mat } = K;
   const root = new T.Group(); root.name = 'KoroCart';
@@ -1611,8 +1631,23 @@ export function createBoltBatch(THREE, parts) {
 export function createBackground(THREE, course) {
   const T = THREE; initModels(T);
   const NAT = FELT_NATURE, D = 16;                    // D = ゲームのカメラ距離
-  const theme = course.theme || 'forest';             // 'forest'（森）| 'sea'（海）| 'mountain'（高山）
-  const TH = {
+  const rawTheme = course.theme || 'forest';          // 'forest'（森）| 'sea'（海）| 'mountain'（高山）。裏ステージ：'forest_night' | 'sea_storm' | 'mountain_night'
+  const [theme, mood] = rawTheme.split('_');         // mood: 'night'（夜）| 'storm'（嵐）| undefined
+  const MOOD = {
+    night: { top: '#0b1634', bot: '#2c3e72', sky: '#1a2a58', sun: '#f2eed0', sunY: 0.1, cloud: '#46557f' },
+    storm: { top: '#27323b', bot: '#566872', sky: '#3b4953', sun: '#8d9aa2', sunY: 0.1, cloud: '#5d6a73' },
+  }[mood] || null;
+  // 色の全体調整（夜は暗い青紫へ、嵐は灰色へ）＋遠いほど霧に溶ける（夜の森は霧）
+  const tintOf = !MOOD ? null : (() => {
+    const fogC = new T.Color(mood === 'night' ? '#3a4d80' : '#6d7d86'), mul = mood === 'night' ? [0.42, 0.5, 0.78] : [0.62, 0.66, 0.7];
+    return (c, depth) => {
+      if (mood === 'storm') { const g = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; c.r += (g - c.r) * 0.6; c.g += (g - c.g) * 0.6; c.b += (g - c.b) * 0.6; }
+      c.r *= mul[0]; c.g *= mul[1]; c.b *= mul[2];
+      const fog = Math.min(1, Math.max(0, -depth / 100)) * (mood === 'night' ? 0.55 : 0.4);
+      return c.lerp(fogC, fog);
+    };
+  })();
+  const TH = MOOD || {
     forest: { top: '#74aeb5', bot: '#b4dcd6', sky: NAT.sky, sun: NAT.sun, sunY: 0.38, cloud: NAT.cloud },
     sea: { top: '#e39a86', bot: '#ffd3a0', sky: '#f0b896', sun: '#ff9f4a', sunY: 0.04, cloud: '#fbe3d2' },
     mountain: { top: '#5f95d6', bot: '#b4d0ee', sky: '#86b0e0', sun: '#ffd9a0', sunY: 0.02, cloud: '#f4f1ef' },
@@ -1636,17 +1671,19 @@ export function createBackground(THREE, course) {
     const c1 = new T.Color();
     const v = (x, y, c) => { pos.push(x, y, 0); col.push(c.r, c.g, c.b); uv.push(x / tile, y / tile); };
     const C = (c) => (c.isColor ? c : c1.set(c));
+    const tintOn = !!tintOf && o.tint !== false;
+    const K2 = (c) => { c = C(c).clone(); return tintOn ? tintOf(c, depth) : c; };
     const L = {
       depth, s, view, group: new T.Group(), gamma: o.gamma ?? 0, pin: !!o.pin,
       halfW: 0.315 * 2.3 * (D - depth) * 1.9,
-      tri(ax, ay, bx, by, cx, cy, c) { c = C(c).clone(); v(ax, ay, c); v(bx, by, c); v(cx, cy, c); },
-      fan(pts, c) { c = C(c).clone(); for (let i = 1; i < pts.length - 1; i++) { v(pts[0][0], pts[0][1], c); v(pts[i][0], pts[i][1], c); v(pts[i + 1][0], pts[i + 1][1], c); } },
+      tri(ax, ay, bx, by, cx, cy, c) { c = K2(c); v(ax, ay, c); v(bx, by, c); v(cx, cy, c); },
+      fan(pts, c) { c = K2(c); for (let i = 1; i < pts.length - 1; i++) { v(pts[0][0], pts[0][1], c); v(pts[i][0], pts[i][1], c); v(pts[i + 1][0], pts[i + 1][1], c); } },
       circle(cx, cy, r, c, n = 14) { const p = []; for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; p.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); } L.fan([[cx, cy], ...p, p[0]], c); },
       rect(x, y, w, h, c) { L.fan([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], c); },
-      ridge(xs, ys, bottom, c) { c = C(c).clone(); for (let i = 0; i < xs.length - 1; i++) { v(xs[i], bottom, c); v(xs[i + 1], bottom, c); v(xs[i + 1], ys[i + 1], c); v(xs[i], bottom, c); v(xs[i + 1], ys[i + 1], c); v(xs[i], ys[i], c); } },
+      ridge(xs, ys, bottom, c) { c = K2(c); for (let i = 0; i < xs.length - 1; i++) { v(xs[i], bottom, c); v(xs[i + 1], bottom, c); v(xs[i + 1], ys[i + 1], c); v(xs[i], bottom, c); v(xs[i + 1], ys[i + 1], c); v(xs[i], ys[i], c); } },
       // 点線の縫い目（pts を順にたどる）
       dash(pts, closed, c, dash = 0.5, gap = 0.36) {
-        c = C(c).clone(); dash *= s; gap *= s;
+        c = K2(c); dash *= s; gap *= s;
         const n = pts.length, last = closed ? n : n - 1; let on = true, rem = dash;
         for (let i = 0; i < last; i++) {
           const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % n]; const len = Math.hypot(x2 - x1, y2 - y1); if (!len) continue;
@@ -1680,7 +1717,7 @@ export function createBackground(THREE, course) {
   const xRange = (L) => [bb.minX - L.halfW - 4, bb.maxX + L.halfW + 4];
 
   // ---- 空（カメラに付く）----
-  const sky = Layer(-120, { pin: true });
+  const sky = Layer(-120, { pin: true, tint: false });
   { const W = 0.315 * 2.6 * (D + 120) * 2, H = 0.315 * 2.2 * (D + 120) * 1.2 * 2;
     const top = new T.Color(TH.top), bot = new T.Color(TH.bot), c = new T.Color(TH.sky);
     top.lerp(c, theme === 'forest' ? 0.25 : 0.1); bot.lerp(c, theme === 'forest' ? 0.4 : 0.1);
@@ -1692,14 +1729,21 @@ export function createBackground(THREE, course) {
     const sx = W * (theme === 'sea' ? 0.3 : 0.42), sy = H * TH.sunY, r = 12;
     sky.circle(sx, sy, r * 1.35, new T.Color(TH.sun).lerp(new T.Color(TH.sky), 0.7), 28);
     sky.circle(sx, sy, r, TH.sun, 28);
-    sky.circle(sx, sy, r * 0.62, theme === 'forest' ? '#f8dd7a' : '#ffe9b0', 24);
+    sky.circle(sx, sy, r * 0.62, mood === 'night' ? '#fffbe0' : mood === 'storm' ? '#a9b4ba' : theme === 'forest' ? '#f8dd7a' : '#ffe9b0', 24);
     const ring = []; for (let i = 0; i < 40; i++) { const a = (i / 40) * Math.PI * 2; ring.push([sx + Math.cos(a) * r * 0.88, sy + Math.sin(a) * r * 0.88]); }
-    sky.dash(ring, true, '#a07814', 1.6, 1.2);
+    sky.dash(ring, true, mood ? '#c9c6a0' : '#a07814', 1.6, 1.2);
+    if (mood === 'night') {                              // 星（小さな菱形のフェルト）
+      for (let i = 0; i < 150; i++) {
+        const x = R(-W * 0.8, W * 0.8), y = R(-H * 0.1, H * 0.2), r = R(0.3, 0.75) * (rnd() < 0.15 ? 1.6 : 1), c = rnd() < 0.3 ? '#ffe9a6' : '#e9efff';
+        if (Math.hypot(x - sx, y - sy) < r * 14) continue;
+        sky.fan([[x, y + r], [x + r * 0.6, y], [x, y - r], [x - r * 0.6, y]], c);
+      }
+    }
   }
   sky.build();
 
   // ---- 雲（ゆっくり流れる）----
-  const clouds = Layer(-100, { gamma: 0.95 });
+  const clouds = Layer(-100, { gamma: 0.95, tint: false });
   { const [x0, x1] = xRange(clouds);
     for (let x = x0; x < x1; x += R(34, 62)) {
       const y = yAt(clouds, R(0.66, 0.92)), s = R(0.8, 1.3) * clouds.view / 70;
@@ -1730,7 +1774,7 @@ export function createBackground(THREE, course) {
       const y = ridgeY(x) + 0.01 * L.view, w = R(0.5, 1.1) * L.s * 1.6;
       L.tri(x - w, y - 0.18 * L.s, x + w, y - 0.18 * L.s, x, y + 0.22 * L.s, '#f5f0e2');
     }
-    if (o.anim) anims.push({ L, amp: o.anim, sp: o.sp || 0.25, ph: R(0, 6) });
+    if (o.anim) anims.push({ L, amp: o.anim * (mood === 'storm' ? 2.4 : 1), sp: (o.sp || 0.25) * (mood === 'storm' ? 1.7 : 1), ph: R(0, 6) });
     L.build(); return { L, ridgeY };
   }
   function buildSea() {
@@ -1973,6 +2017,18 @@ export function createBackground(THREE, course) {
     buildMountain();
   }
 
+  // ---- 嵐の雨（斜めの縫い目の線。縦に周期 P で並べてゆっくり流す）----
+  let rain = null; const RP = 4;
+  if (mood === 'storm') {
+    rain = Layer(-8, { pin: true, tint: false });
+    const hw = rain.halfW * 0.9, rc = '#c4d3dc';
+    for (let band = -6; band < 6; band++) for (let k = 0; k < 9; k++) {
+      const x = R(-hw, hw), y = band * RP + R(0, RP);
+      rain.dash([[x, y], [x - 0.5 * rain.s, y - 1.7 * rain.s]], false, rc, 2.2, 0.1);
+    }
+    rain.build();
+  }
+
   // ---- 浮かぶ花粉（カメラの周りを漂う）----
   const DN = 60, dpos = new Float32Array(DN * 3), dseed = [];
   for (let i = 0; i < DN; i++) dseed.push([rnd() * 40 - 20, rnd() * 24 - 12, -3 + rnd() * 5, rnd()]);
@@ -1985,6 +2041,7 @@ export function createBackground(THREE, course) {
     const cx = camera ? camera.position.x : (bb.minX + bb.maxX) / 2, cy = camera ? camera.position.y : refY;
     for (const L of layers) {
       if (L.pin) L.group.position.set(cx, cy, L.depth);
+      if (L === rain) L.group.position.set(cx - ((t * 3) % 1) * 0.5, cy - ((t * 9) % RP), L.depth);
       else {                                 // 背の高いコースで背景が画面から外れないよう、ずれ（1-γ）×高さ差 を画面の±10%に収める
         const dy = cy - refY, lag = (1 - L.gamma) * dy, m = 0.1 * L.view;
         L.group.position.y = dy - Math.max(-m, Math.min(m, lag));
@@ -2004,10 +2061,11 @@ export function createBackground(THREE, course) {
 }
 
 // おすすめの照明（game 側で使ってもよい）。影は既定オフ
-export function createLights(THREE) {
-  const g = new THREE.Group();
-  const hemi = new THREE.HemisphereLight('#bfe8e6', '#5a3a22', 1.6);
-  const key = new THREE.DirectionalLight('#ffe0b0', 2.0); key.position.set(-6, 10, 12);
+// theme を渡すと裏ステージの明るさ（'forest_night' | 'mountain_night' は青く暗め、'sea_storm' は灰色で少し暗め）
+export function createLights(THREE, theme) {
+  const g = new THREE.Group(), mood = String(theme || '').split('_')[1];
+  const hemi = new THREE.HemisphereLight(mood === 'night' ? '#9fb2e8' : mood === 'storm' ? '#b4c4cc' : '#bfe8e6', mood ? '#2c2a3a' : '#5a3a22', mood === 'night' ? 1.15 : mood === 'storm' ? 1.3 : 1.6);
+  const key = new THREE.DirectionalLight(mood === 'night' ? '#d8e0ff' : mood === 'storm' ? '#dfe8ee' : '#ffe0b0', mood === 'night' ? 1.5 : mood === 'storm' ? 1.6 : 2.0); key.position.set(-6, 10, 12);
   const rim = new THREE.DirectionalLight('#7fd7ff', 0.8); rim.position.set(8, 4, -6);
   g.add(hemi, key, rim);
   return { object: g, key, hemi, rim };

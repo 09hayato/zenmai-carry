@@ -1,5 +1,5 @@
 // 仕掛けの実行時データ（当たり判定・危険物・動き・partState）
-import { stepAngular } from './physics.js?v=20261210g';
+import { stepAngular } from './physics.js?v=20261210k';
 
 const TAU = Math.PI * 2;
 const seg = (ax, ay, bx, by, owner, extra = {}) => ({ kind: 'seg', ax, ay, bx, by, r: 0, owner, ...extra });
@@ -18,7 +18,8 @@ function slab(x1, y1, x2, y2, owner, extra = {}) {
 const KEY_NX = 14, KEY_NY = 8;
 function keyHeld(rt, part, ctx, def) {
   const on = (part.key || def) === 'B' ? ctx.b : ctx.a;
-  if (!on || !ctx.cart) return false;
+  if (!on) return false;
+  if (!ctx.cart || typeof ctx.cart.x !== 'number') return true;
   let b = rt.bb;
   if (!b) {
     const xs = [part.x, part.x1, part.x2].filter(v => v != null), ys = [part.y, part.y1, part.y2].filter(v => v != null);
@@ -142,7 +143,7 @@ export function createRuntime(part) {
     }
     // ---- v3 の新ギミック ----
     case 'shuttle': {
-      // 横移動リフト：レール (x1,y1)→(x2,y2) の上を、足場の上面の中心が動く。押している間だけ動き、端で止まって次の押下は逆向き
+      // 横移動リフト：レール (x1,y1)→(x2,y2) の上を、足場の上面の中心が動く。押している間は終点へ、離すと始点へ戻る
       const w = part.w || 2.4, speed = part.speed || 1.2;
       const L = Math.hypot(part.x2 - part.x1, part.y2 - part.y1) || 1;
       let u = 0, dir = 1, lock = false; const vel = { x: 0, y: 0 };
@@ -155,13 +156,10 @@ export function createRuntime(part) {
       };
       place();
       rt.update = (dt, ctx) => {
+        // Aを押している間は終点へ、離したら始点へ自動で戻る（同じ速さ）
         const held = keyHeld(rt, part, ctx, 'A');
-        if (!held) lock = false;
-        let nu = u, moving = false;
-        if (held && !lock) {
-          nu = u + dir * speed * dt / L;
-          if (nu >= 1) { nu = 1; dir = -1; lock = true; } else if (nu <= 0) { nu = 0; dir = 1; lock = true; } else moving = true;
-        }
+        const nu = Math.max(0, Math.min(1, u + (held ? 1 : -1) * speed * dt / L));
+        const moving = nu !== u;
         const du = (nu - u) / dt;
         vel.x = (part.x2 - part.x1) * du; vel.y = (part.y2 - part.y1) * du;
         if (moving && !rt.humming) { rt.humming = true; ctx.sfx.play('lift'); }

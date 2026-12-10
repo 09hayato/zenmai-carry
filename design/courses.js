@@ -1,6 +1,6 @@
 // design/courses.js — ゼンマイ・キャリーのコースデータ（c1〜c10＝森。c11〜c20 は courses_w2.js、c21〜c30 は courses_w3.js）
 // v3：各コースに world/theme（forest/sea/mountain）。書き方の関数は course_kit.js。海のコースは modules.js の部品を並べて作る。
-//   c10 は世界1の腕試し（c2・c3・c6・c4・c7・c9 をつなげた約6分）、c20 は世界2の腕試し（約5.5分）。
+//   c10 は世界1の腕試し（c3＋c4 をつなげた約3.8分＝通常コースの約2倍。v4 で短縮、id は不変）、c20 は世界2の腕試し（約5.5分）。
 //   自動操縦：node tools/sim/play.mjs c12（tools/sim/README.md）。転がり抵抗（0.35m/s²）が入ったので、坂では傾けないと止まる。
 //   A を押すものは近づけすぎない：リフトの直後にシャトルを置くとリフトで A を押す間にシャトルが先に動く。間に 8m 以上の道を置く。
 // 座標は2D（x右, y上, 1=約1m）。角度はラジアン。parts の形は spec.md 8章＋決定ログ（ゲーム本体の取り決め）に従う。
@@ -31,6 +31,8 @@
 //   数値（speed・power・fan の力）は物理の初期値。ゲーム本体の実測で調整してよい（変えたら企画に報告）
 
 import { COURSES_W2 } from './courses_w2.js?v=20261210g';
+import { makeUra } from './courses_ura.js?v=20261210i';
+import { COURSES_U3 } from './courses_u3.js?v=20261210i';
 import { COURSES_W3 } from './courses_w3.js?v=20261210g';
 import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, arc, cb, shuttle, buoy, current, ice, gust, turntable } from './course_kit.js?v=20261210g';
 
@@ -261,7 +263,7 @@ const c4 = {
     ...bolts(89, 10.2, 94.5, 10.2, 3),
     G(95.5, 10.2, 97.1, 10.2), W(99.3, 10.2, 14.2),
     spring(98.2, 10.2, 2.2, 9.7),             // 97.1〜99.3
-    spikes(95.9, 13.4, 0.6),
+    spikes(95.1, 13.4, 0.6),
     bolt(98.2, 12.8), bolt(98.9, 15.0),
     G(99.3, 14.2, 110, 14.2), W(110, 14.2, 17.5),
     ...bolts(101, 14.2, 106, 14.2, 3),
@@ -395,7 +397,7 @@ const c7 = {
 //   スタートは床（y=0）の上に、レールの先を y=1.10（床+1.10）で差し込む。傾き最大90°の「横向きの重力」で加速する。
 //   rail(x1,y1,x2,y2) / arc(中心, 半径, 開始角, 終了角) で書く。1つの半円は 5°きざみの線分（継ぎ目の衝撃を小さくする）
 // =====================================================================
-const RR = 5;
+const RR = 3;
 const c8 = {
   id: 'c8', name: 'ジェットコースター', killY: -9, maxTilt: 90,
   spawn: { x: 1.5, y: 0 },
@@ -418,9 +420,9 @@ const c8 = {
     goal(106, 0),
     // ボルト（レールにぶら下がる車の中心の高さ）。1段目は車の中心が y=0.47、2段目（さかさ）は線+0.57、3段目は線-0.63
     ...[20, 26, 32, 38].map((x) => bolt(x, 0.8)),
-    ...[38, 31, 24, 17, 10].map((x) => bolt(x, 11.5)), gold(24, 11.5),
-    ...[12, 20, 28, 36, 42].map((x) => bolt(x, 20.5)),
-    ...[50, 58, 66, 74, 82].map((x) => bolt(x, +(21.1 - (x - 44) * 20 / 46 - 0.4).toFixed(2))),
+    ...[38, 31, 24, 17, 10].map((x) => bolt(x, +(1.1 + 2 * RR + 0.4).toFixed(2))), gold(24, +(1.1 + 2 * RR + 0.4).toFixed(2)),
+    ...[12, 20, 28, 36, 42].map((x) => bolt(x, +(1.1 + 4 * RR - 0.6).toFixed(2))),
+    ...[50, 58, 66, 74, 82].map((x) => bolt(x, +((1.1 + 4 * RR) - (x - 44) * (4 * RR) / 46 - 0.4).toFixed(2))),
   ],
   par: { gold: 30, silver: 50 },
 };
@@ -505,14 +507,12 @@ function chainCourse(id, name, segs, extra = {}) {
   return { id, name, killY: -9, spawn: { x: 1.5, y: 0 }, parts, _seg: seg, ...extra };
 }
 const c10 = chainCourse('c10', '時計塔の大試練', [
-  { c: c2, dropStart: [], dropEnd: [[140, 8.6, 11.5]], endX: 140, endY: 8.6, cps: [[60, 3]], gold: false },
-  { c: c3, dropStart: [[-1, 0, 3.2]], dropEnd: [[155, 9.6, 12.5]], endX: 155, endY: 9.6, cps: [[65.5, 7], [111, 11]], gold: false },
-  { c: c6, dropStart: [[-1, 0, 3.2]], dropEnd: [[41, 16.5, 20]], endX: 41, endY: 16.5, cps: [[26.5, 7.5]], gold: false },
-  { c: c4, dropStart: [[-1, 0, 3.2]], dropEnd: [[110, 14.2, 17.5]], endX: 110, endY: 14.2, cps: [[52, 7.1]], gold: true },
-  { c: c7, dropStart: [[-1, 0, 3]], dropEnd: [[24, 16, 20]], endX: 24, endY: 16, cps: [[9, 8]], gold: false },
-  { c: c9, dropStart: [[-1, 0, 3]], dropEnd: [], endX: 0, endY: 0, cps: [[16, 4], [18.5, 12]], gold: false },
-], { par: { gold: 330, silver: 480 } });
+  { c: c3, dropStart: [], dropEnd: [[155, 9.6, 12.5]], endX: 155, endY: 9.6, cps: [[33, 4.2], [65.5, 7], [111, 11]], gold: false },
+  { c: c4, dropStart: [[-1, 0, 3.2]], dropEnd: [], endX: 0, endY: 0, cps: [[24, -0.9], [52, 7.1], [70, 6.2]], gold: true },
+], { par: { gold: 190, silver: 280 } });
 
 const W1 = [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10].map((c) => ({ world: 1, theme: 'forest', ...c }));
 // ワールド2（海 c11〜c20）は courses_w2.js、ワールド3（高山 c21〜c30）は courses_w3.js
 export const COURSES = [...W1, ...COURSES_W2, ...COURSES_W3];
+// 裏ステージ（金のメダル5個で解放）：u1 森の夜／u2 嵐の海／u3 高山の夜
+export const COURSES_URA = [...makeUra({ chainCourse, c6, c7, c9 }), ...COURSES_U3];

@@ -104,6 +104,10 @@ export function createInput(ui, getSettings) {
   inp.recenter = () => { inp.gyro.base = inp.gyro.value; };
 
   inp.update = (dt) => {
+    if (inp.frozen) {   // ポーズ中：傾きは固定（キー押下だけ読む）
+      const uiF = (ui && ui.input) || {};
+      inp.a = false; inp.b = false; return;
+    }
     const s = getSettings() || {};
     let target = 0;
     const maxTiltDeg = inp.maxTiltDeg || 26;
@@ -137,7 +141,16 @@ export function createInput(ui, getSettings) {
     else if (!(kl || kr)) inp.keyTilt = 0;
     target = Math.max(-1, Math.min(1, target));
     inp.rawTilt = target;
-    inp.tilt += (target - inp.tilt) * (1 - Math.exp(-dt / 0.12));
+    // 酔い対策：追従を遅く（指数平滑＋角速度の上限）。tiltSmooth 0=なめらか 1=ふつう 2=すばやい
+    const mode = [0, 1, 2].includes(s.tiltSmooth) ? s.tiltSmooth : 0;
+    const tau = [0.4, 0.22, 0.1][mode], rateDeg = [35, 60, 110][mode], visExtra = [0.15, 0.1, 0.05][mode];
+    const maxStep = rateDeg / maxTiltDeg * dt;
+    const follow = (cur, tgt, t) => {
+      const want = (tgt - cur) * (1 - Math.exp(-dt / t));
+      return cur + Math.max(-maxStep, Math.min(maxStep, want));
+    };
+    inp.tilt = follow(inp.tilt, target, tau);
+    inp.visTilt = follow(inp.visTilt ?? inp.tilt, inp.tilt, visExtra);
     inp.a = keys.has('KeyZ') || keys.has('KeyJ') || keys.has('ArrowUp') || !!uiIn.a || !!inp.forceA;
     inp.b = keys.has('KeyX') || keys.has('KeyK') || keys.has('Space') || !!uiIn.b || !!inp.forceB;
   };

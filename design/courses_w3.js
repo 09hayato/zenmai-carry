@@ -46,7 +46,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .slope(14, 2)
     .flat(8)
     .finish();
-  done(b, { gold: 110, silver: 165 });
+  done(b, { gold: 130, silver: 205 });
 }
 
 // ---- c22 氷の滑り台（凍った床の坂）----
@@ -83,7 +83,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .iceRun(18, 1.8)
     .flat(10)
     .finish();
-  done(b, { gold: 110, silver: 170 });
+  done(b, { gold: 130, silver: 200 });
 }
 
 // ---- c23 風の吊り橋（突風と崩れる橋）----
@@ -121,7 +121,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .springRise(3.6)
     .flat(10)
     .finish();
-  done(b, { gold: 120, silver: 180 });
+  done(b, { gold: 140, silver: 220 });
 }
 
 // ---- c24 凍る登山道（氷＋ハンマー＋上り）----
@@ -158,7 +158,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .springRise(3.6)
     .flat(10)
     .finish();
-  done(b, { gold: 115, silver: 175 });
+  done(b, { gold: 135, silver: 210 });
 }
 
 // ---- c25 ロープウェイ駅（横移動リフトで谷をわたる）----
@@ -188,7 +188,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .shuttleGap(14, 3)
     .flat(8)
     .finish();
-  done(b, { gold: 115, silver: 175 });
+  done(b, { gold: 130, silver: 205 });
 }
 
 // ---- c26 回る橋の谷（turntable が初登場）----
@@ -226,7 +226,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .turntableRise(1.4, 10)
     .flat(10)
     .finish();
-  done(b, { gold: 120, silver: 185 });
+  done(b, { gold: 155, silver: 240 });
 }
 
 // ---- c27 雪崩の斜面（ice の坂・突風・回る橋）----
@@ -264,7 +264,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .fanRise(5)
     .flat(10)
     .finish();
-  done(b, { gold: 125, silver: 190 });
+  done(b, { gold: 150, silver: 235 });
 }
 
 // ---- c28 氷河クレバス（谷わたりが多い）----
@@ -302,7 +302,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .springRise(3.6)
     .flat(10)
     .finish();
-  done(b, { gold: 125, silver: 190 });
+  done(b, { gold: 150, silver: 230 });
 }
 
 // ---- c29 吹雪の尾根（全部入りの手前）----
@@ -337,105 +337,59 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .springRise(3.6)
     .flat(10)
     .finish();
-  done(b, { gold: 120, silver: 185 });
+  done(b, { gold: 150, silver: 235 });
 }
 
-// ---- c30 山頂への道（腕試し）：ここまでの全ギミックを使う長いコース ----
+// ---- c30 山頂への道（腕試し）：ここまでの全ギミックを1本に。通常コースの約2倍 ----
 {
   const b = B('c30', '山頂への道');
-  // 1) ふもと：ここまでの基本（リフト・バネ・風・崩れる橋・ベルト・シーソー・門）
   b.flat(12, { say: '最後の腕試し！\nここまでの全部が出てくるよ' })
     .slope(14, 2)
-    .flat(6, { cp: true })
     .springRise(3)
     .flat(6)
     .crumbles(5)
-    .flat(6)
+    .flat(6, { cp: true })
     .belt(10, 1.8)
     .flat(6)
     .seesaw(7, 0.15)
-    .flat(6)
+    .flat(8)
     .fanRise(4)
-    .flat(8, { cp: true })
+    .flat(8)
     .hammerRun({ ph: 0.5 })
-    .flat(6)
+    .flat(6, { cp: true })
     .liftUp(4.5)
     .flat(8)
     .gateRun()
     .flat(6)
     .rotorSweep()
     .flat(6, { cp: true })
-    // 2) 海の部：横移動リフト・浮き台・海流
     .shuttleGap(14, 2)
     .flat(8)
     .buoyRun(3)
     .flat(8)
     .currentRun(12)
     .flat(8, { cp: true })
-    .buoyRun(2)
-    .flat(6)
-    .springRise(3.4)
-    .flat(8)
-    .currentRun(10)
-    .flat(8, { cp: true })
-    // 3) 山の部：氷・突風・回る橋
     .iceRun(16, 2)
     .flat(6)
     .gustGate(7)
-    .flat(6)
+    .flat(6, { cp: true })
     .turntableRise(1.4, 10)
-    .flat(8, { cp: true })
-    .iceRun(14, 2.2)
-    .springRise(3.4)
     .flat(8)
+    .springRise(3.4)
+    .flat(8, { cp: true })
+    .shuttleGap(16, 3.5)
+    .flat(8, { cp: true })
     .turntableRise(2.0, 10)
     .flat(8)
-    .gustGate(8, { fx: 8, phase: 0.5 })
-    .flat(8, { cp: true })
-    // 4) 組み合わせ
-    .crumbles(6)
-    .flat(6)
     .hammerRun({ period: 4.4, ph: 0.55 })
-    .flat(6)
-    .fanRise(5)
-    .flat(8)
-    .shuttleGap(14, 3)
-    .flat(8, { cp: true })
-    .liftUp(5)
-    .flat(6)
-    .iceRun(16, 2.6)
-    .gustGate(7, { phase: 0.3 })
-    .flat(8, { cp: true })
-    .buoyRun(3)
-    .flat(6)
-    .turntableRise(2.2, 12)
-    .flat(8)
-    .rotorSweep()
     .flat(6, { cp: true })
-    // 5) 山頂へ
-    .springRise(3.6)
+    .gustGate(8, { fx: 8, phase: 0.5 })
+    .iceRun(12, 1.5)
+    .flat(6)
+    .liftUp(5)
     .flat(8)
-    .iceRun(16, 3)
-    .flat(6)
-    .crumbles(5)
-    .flat(6)
-    .gustGate(9, { period: 7, phase: 0.2 })
-    .flat(8, { cp: true })
-    .fanRise(6)
-    .flat(8)
-    .hammerRun({ ph: 0.45 })
-    .flat(6)
-    .shuttleGap(16, 3.5)
-    .flat(8)
-    .turntableRise(2.4, 12)
-    .flat(8, { cp: true })
-    .liftUp(5.5)
-    .flat(6)
-    .iceRun(14, 2)
-    .springRise(3.6)
-    .flat(10)
     .finish();
-  done(b, { gold: 325, silver: 495 });
+  done(b, { gold: 215, silver: 335 });
 }
 
 export const COURSES_W3 = built.map((o) => o.course);

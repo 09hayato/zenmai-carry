@@ -50,8 +50,18 @@ export class Builder {
     this.boltsAlong(this.x + this.d * 1, this.y, this.x + this.d * (L - 1), this.y, o.n ?? Math.max(0, Math.round(L / 4)));
     if (o.cp) this.cpAt(o.cp === true ? L / 2 : o.cp);
     if (o.say) this.say(o.say, o.sayAt ?? 2);
-    this.step(function* (e, ob) { yield* ob.pass(x2, o.v ?? 3.5); });
+    const xm = this.X(L - 5), v = o.v ?? 3.5;
+    const st = function* (e, ob) {
+      if (st.brake && L >= 7) { yield* ob.pass(xm, v); yield* ob.pass(x2, st.brake); } else if (st.brake) yield* ob.pass(x2, st.brake); else yield* ob.pass(x2, v);
+    };
+    this.step(st); this.lastFlat = st;
     this.x = x2; return this;
+  }
+  // 次の区間が「止まってから動かす」ものなら、手前の床の終わりで速度を落とす（傾きの追従が遅いので止まれない）
+  brake(v = 1.6) {
+    const top = this.plan[this.plan.length - 1];
+    if (top && top === this.lastFlat) top.brake = v;
+    return this;
   }
   slope(L, dy, o = {}) {
     const x2 = this.X(L), y2 = this.y + dy;
@@ -88,7 +98,8 @@ export class Builder {
   // ---- 上り ----
   springRise(h, o = {}) { // 床の端にバネ板（幅2.2）→ 壁 → 高い床。h は 2.5〜4.0
     this.guard('B', false, 0, 2.2);
-    const d = this.d, y = this.y, cx = this.X(1.1), SO = globalThis.SPR?.so ?? 0.7, power = f2(Math.sqrt(19.6 * (h + 0.7)));
+    this.brake();
+    const d = this.d, y = this.y, cx = this.X(1.1), SO = globalThis.SPR?.so ?? 0.8, power = f2(Math.sqrt(19.6 * (h + 0.7)));
     this.put(spring(cx, y, 2.2, power));
     this.wall(2.2, y, y + h - 0.15);
     this.put(bolt(cx, f2(y + 2.0)), bolt(this.X(1.9), f2(y + h + 0.6)));
@@ -96,16 +107,19 @@ export class Builder {
     const x0 = this.x, xs = this.X(SO), xend = this.X(4.2), yEnd = y + h, lateY = globalThis.SPR?.late ?? 0.9;
     this.step(function* (e, ob) {
       const { ctl, b } = e;
-      yield* ob.go(xs, 2.5, 0.15);
-      yield* ob.waitUntil(() => Math.abs(b.x - xs) < 0.1 && Math.abs(b.vx) < 0.12, xs);
+      yield* ob.go(xs, 1.3, 0.45);                     // 傾きの追従が遅いので、手前でゆっくりにして止まる
+      yield* ob.waitUntil(() => Math.abs(b.x - xs) < 0.35 && Math.abs(b.vx) < 0.15, xs);
       ctl.b = true; yield* ob.wait(0.1, xs); ctl.b = false;
-      if (lateY != null) yield* ob.go(xs, 2, 0.2, () => b.y > yEnd + lateY);
-      yield* ob.go(xend, 3, 0.3, () => b.y > yEnd + 0.2 && (b.x - x0) * d > 3.3);
+      // 上昇の前半は傾けず、壁の角を越えてから進行方向へ傾ける
+      const K = globalThis.SPR?.k ?? 1, D = globalThis.SPR?.delay ?? 0;
+      for (let t = 0; t < D; t += 1 / 120) { ctl.tilt = 0; yield; }
+      for (; !(b.y > yEnd + 0.2 && (b.x - x0) * d > 3.3);) { ctl.tilt = d * K; yield; }
     });
     this.x = this.X(2.2); this.y = f2(y + h); return this;
   }
   liftUp(h, o = {}) { // 幅4.2のリフト（A）。h は 2.5〜6
     this.guard('A', false, 0, 4.2);
+    this.brake();
     const d = this.d, y = this.y, k = this.count('lift');
     const xa = this.X(0), xb = this.X(4.2), cx = this.X(2.1);
     this.put(lift(Math.min(xa, xb), y, Math.max(xa, xb), y, 0, h, o.speed ?? 1.6));
@@ -121,25 +135,28 @@ export class Builder {
     this.x = this.X(4.25); this.y = f2(y + h); return this;
   }
   fanRise(h, o = {}) { // 風で上がる。h は 3〜7
-    const d = this.d, y = this.y, fx = this.X(2.2), top = f2(y + h);
+    this.brake(globalThis.FAN?.br ?? 1.2);
+    const d = this.d, y = this.y, fx = this.X(2.2), fs = this.X(globalThis.FAN?.fs ?? 1.5), top = f2(y + h);
     this.floor(this.x, y, this.X(4.3), y);
     this.wall(4.3, y, top);
-    this.put(fan(fx, y, 4.2, f2(h + 1.0), 0, 11.5));
+    this.put(fan(fx, y, 4.2, f2(h + (globalThis.FAN?.tp ?? 1.5)), 0, 11.5));
     for (let i = 1; i * 1.8 < h; i++) this.put(bolt(fx, f2(y + i * 1.8)));
-    this.floor(this.X(3.4), top, this.X(3.4 + 6), top);
+    const ss = globalThis.FAN?.ss ?? 3.0;
+    this.floor(this.X(ss), top, this.X(ss + 6), top);
     this.boltsAlong(this.X(4.5), top, this.X(7.5), top, 2);
     const x0 = this.x, xend = this.X(8);
     this.step(function* (e, ob) {
       const { b } = e;
-      yield* ob.go(fx, 2.5, 0.3, () => b.y > y + 0.4);
-      yield* ob.waitUntil(() => b.y > top + 0.75, fx);
+      yield* ob.go(fs, 1.0, 0.45, () => b.y > y + 0.4);
+      yield* ob.waitUntil(() => b.y > top + (globalThis.FAN?.trig ?? 0.5), fs);
       yield* ob.go(xend, 3, 0.3, () => (b.x - x0) * d > 5.5);
     });
     this.x = this.X(9.4); this.y = top; return this;
   }
   // ---- 渡り ----
   shuttleGap(L, rise = 0, o = {}) { // 横移動リフト（A）。足場の幅 w。L = 隙間を含む全長
-    const w0 = o.w ?? 3.2; this.guard('A', true, 0, L, w0 / 2 - Math.max(w0, 4), L - w0 / 2 + Math.max(w0, 4));
+    const w0 = o.w ?? 3.2; this.guard('A', false, 0, L);   // 離すと自動で始点へ戻るので、ほかの A 操作で動いてもよい（もどらない仕掛けではない）
+    this.brake();
     const d = this.d, y = this.y, w = o.w ?? 3.2, k = this.count('shuttle');
     const ra = this.X(w / 2), rb = this.X(L - w / 2);
     this.put(shuttle(ra, y, rb, f2(y + rise), w, o.speed ?? 1.2));
@@ -148,12 +165,14 @@ export class Builder {
     const xs = f2(this.x), xend = this.X(L + 3), x0 = this.x;
     this.step(function* (e, ob) {
       const { ctl, b } = e, sh = e.find('shuttle', k), pt = sh.part;
-      yield* ob.go(ra, 2.5, 0.3);
+      yield* ob.go(ra - 0.0, 1.2, 0.9);                // 足場の中央に止まる
       ctl.a = true;
-      for (;;) {   // 足場の中心を追う
-        const cx = pt.x1 + sh.state.offset.x, vp = sh.velAt().x;
-        if (sh.state.u > 0.999) break;
-        ctl.tilt = clamp(((cx - b.x) * 1.6 + vp - b.vx) * 0.8, -1, 1);
+      let I = 0;
+      while (sh.state.u < 0.995) {                     // 足場の中心を追う（速度を合わせる）
+        const cx = pt.x1 + sh.state.offset.x, vp = sh.state.press ? d * (o.speed ?? 1.2) : 0;
+        const vT = vp + clamp((cx - b.x) * 2, -1, 1);
+        I = clamp(I + (vT - b.vx) * (1 / 120) * 0.4, -0.6, 0.6);
+        ctl.tilt = clamp((vT - b.vx) * 0.3 + I, -1, 1);
         yield;
       }
       yield* ob.go(xend, 3, 0.3, () => (b.x - x0) * d > L + 1.2); ctl.a = false;
@@ -162,6 +181,7 @@ export class Builder {
   }
   turntableRise(rise, len = 8, o = {}) { // 回る板（B）。向きは進行方向に上る側（d=+1 で右端が上がる／d=-1 では左端）
     this.guard('B', true, 0, len + 0.1, len / 2 + 0.05 - Math.max(len, 4), len / 2 + 0.05 + Math.max(len, 4));
+    this.brake();
     const d = this.d, y = this.y, k = this.count('turntable'), cx = this.X(len / 2 + 0.05);
     const th = Math.asin(rise / (len / 2 + 0.0)) , target = th + 0.02;
     this.put(turntable(cx, y, len, o.speed ?? 30));
@@ -179,12 +199,13 @@ export class Builder {
         yield;
       }
       ctl.b = false;
-      yield* ob.go(xe, 3, 0.3, () => (b.x - x0) * d > len / 2 + 2.5);
+      yield* ob.go(xe, 3, 0.3, () => (b.x - x0) * d > len + 1.0);
     });
     this.x = this.X(len + 0.1); this.y = f2(y + rise); return this;
   }
   // ---- 仕掛け ----
   hammerRun(o = {}) { // 振り子ハンマーの下をタイミングよく抜ける。前に 3.5、後ろに 5 の床
+    this.brake();
     const d = this.d, y = this.y, len = o.len ?? 3, amp = o.amp ?? 1.4, period = o.period ?? 4, base = o.ph ?? 0.5;
     const px = this.X(5), xw = this.X(1.5), xe = this.X(10);
     this.floor(this.x, y, xe, y);
@@ -200,6 +221,7 @@ export class Builder {
     this.x = xe; return this;
   }
   gustGate(L = 6, o = {}) { // 向かい風。OFF の間に走り抜ける。前3＋L＋後3 の床
+    this.brake();
     const d = this.d, y = this.y, period = o.period ?? 6, duty = o.duty ?? 0.4, ph = o.phase ?? 0, fxv = f2(-d * (o.fx ?? 7));
     const gx = this.X(3 + L / 2), x2 = this.X(6 + L), xs = this.X(0.6);
     this.floor(this.x, y, x2, y);
@@ -216,6 +238,7 @@ export class Builder {
   }
   gateRun(o = {}) { // 門（A）：前に 2、門、後ろに 3
     this.guard('A', false, 1.5, 4.5);
+    this.brake();
     const d = this.d, y = this.y, k = this.count('gate'), gx = this.X(3), xe = this.X(7);
     this.floor(this.x, y, xe, y);
     this.put(gate(gx, y, 2.4));
@@ -274,6 +297,7 @@ export class Builder {
   }
   goldNook(o = {}) { // 寄り道：バネ板で左上の棚に跳び、黄金の歯車を取って、棚の右端からバネ板へ降りて続きへ。棚の下は台車が通れる
     this.guard('B', false, 8, 10.2);
+    this.brake();
     const d = this.d, y = this.y, hs = 2.6, power = f2(Math.sqrt(19.6 * (hs + 0.7)));
     const xe = this.X(15);
     this.floor(this.x, y, this.X(8), y);

@@ -14,8 +14,9 @@ export const save = {
     const all = get('best', {});
     const o = all[id];
     let newBest = false;
-    if (!o) { all[id] = { time: r.time, score: r.score, medal: r.medal }; newBest = true; }
+    if (!o) { all[id] = { time: r.time, score: r.score, medal: r.medal, bolts: r.bolts || 0 }; newBest = true; }
     else {
+      if ((r.bolts || 0) > (o.bolts || 0)) o.bolts = r.bolts;
       if (r.time < o.time) { o.time = r.time; newBest = true; }
       if (r.score > o.score) { o.score = r.score; newBest = true; }
       if ((RANK[r.medal] || 0) > (RANK[o.medal] || 0)) o.medal = r.medal;
@@ -27,5 +28,8 @@ export const save = {
   progress: () => get('progress', null),
   setProgress: (p) => set('progress', p),
   clearProgress: () => { try { localStorage.removeItem(P + 'progress'); } catch (e) { /* 無視 */ } },
+  // スキン：{ owned:['default',...], equipped:'default', spent:n }
+  skins() { const s = get('skins', null) || {}; return { owned: Array.isArray(s.owned) && s.owned.includes('default') ? s.owned : ['default', ...(s.owned || [])], equipped: s.equipped || 'default', spent: s.spent || 0 }; },
+  setSkins: (s) => set('skins', s),
   unlock(id) { const u = get('unlocked', ['c1']); if (!u.includes(id)) { u.push(id); set('unlocked', u); } },
 };

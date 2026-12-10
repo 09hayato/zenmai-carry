@@ -114,7 +114,7 @@
 .zc-card:hover:not(.locked) { transform: translateY(-4px) rotate(-.6deg); }
 .zc-card:focus-visible { outline: 3px solid var(--zc-lamp); outline-offset: 3px; }
 .zc-card .art { height: 110px; position: relative; overflow: hidden; border-bottom: 3px solid var(--zc-brown); }
-.zc-card .art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.zc-card .art > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .zc-card .num {
   position: absolute; left: 10px; top: 10px; width: 46px; height: 46px; border-radius: 50%;
   display: grid; place-items: center; font-weight: 900; font-size: 20px;
@@ -556,3 +556,41 @@
 .zc-screen.zc-hud { z-index: 1; }
 .zc-screen.zc-pause, .zc-screen.zc-result, .zc-screen.zc-settings, .zc-screen.zc-help { z-index: 4; }
 .zc-root.zc-short .zc-newbest { right: auto; left: 10px; top: 46px; font-size: 13px; padding: 4px 10px; }
+
+/* ---------- スキン ---------- */
+.zc-skins .zc-panel { width: min(640px, 100%); }
+.zc-wallet { display: flex; align-items: center; justify-content: center; gap: 8px; margin: -4px 0 12px; font-weight: 800; }
+.zc-wallet .ic { width: 28px; height: 28px; } .zc-wallet b { font-family: var(--zc-pop); font-size: 26px; font-weight: 400; }
+.zc-skinlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.zc-skin { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 8px 12px; border-radius: 14px; border: 3px solid var(--zc-brown); background: rgba(255,250,240,.7); text-align: center; }
+.zc-skin.on { background: rgba(242,196,67,.35); box-shadow: 0 0 0 3px var(--zc-brass); }
+.zc-skin .pv { width: 112px; height: 84px; } .zc-skin .pv svg { width: 100%; height: 100%; }
+.zc-skin .sn { font-family: var(--zc-pop); font-size: 16px; } .zc-skin .sp { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 4px; min-height: 18px; } .zc-skin .sp .ic { width: 18px; height: 18px; }
+.zc-badge { padding: 6px 16px; border-radius: 999px; background: var(--zc-brown); color: var(--zc-brass-hi); font-family: var(--zc-pop); font-size: 14px; }
+.zc-empty { grid-column: 1 / -1; text-align: center; opacity: .6; padding: 20px; }
+.zc-skins .zc-btns { position: sticky; bottom: -26px; margin: 0 -30px -26px; padding: 12px 30px 20px; background: linear-gradient(0deg, #ecdcb4 80%, rgba(236,220,180,0)); z-index: 5; }
+.zc-skins .zc-panel > h2 { position: sticky; top: -26px; z-index: 5; margin: -26px -30px 8px; padding: 22px 30px 8px; background: linear-gradient(180deg, #f6ebd0 80%, rgba(246,235,208,0)); }
+.zc-confirm { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(20,12,6,.55); z-index: 20; }
+.zc-confirm.on { display: flex; }
+.zc-confirm .zc-panel { width: min(420px, 92%); text-align: center; } .zc-confirm p { margin: 4px 0 16px; font-weight: 800; font-size: 17px; line-height: 1.6; }
+.zc-confirm .zc-btn { min-width: 130px; }
+.zc-away { text-align: center; font-weight: 800; color: var(--zc-red); margin: -6px 0 6px; }
+.zc-away[hidden] { display: none; }
+/* 裏ステージのカード（夜の色・月の印） */
+.zc-card.ura { border-color: #1b2145; background: #26305a; box-shadow: inset 0 0 0 3px #b9c6e6, 0 0 0 3px #3a4a86, 0 7px 0 rgba(10,12,30,.6), 0 0 22px rgba(160,180,255,.45); }
+.zc-card.ura .body { background-color: #2c3768; background-image: var(--zc-fiber); background-size: 96px 96px; color: #f7eed9; }
+.zc-card.ura .num { background: radial-gradient(circle at 35% 30%, #4a5aa6, #2c3768 70%); border-color: #f7eed9; }
+.zc-card.ura .rib.ura { background: #3a4a86; color: #f7eed9; }
+.zc-card.ura .best b { color: #f7eed9; }
+.zc-card.ura::after { border-color: #b9c6e6; }
+.zc-card .lock .gold { display: inline-flex; align-items: center; gap: 4px; background: rgba(0,0,0,.45); padding: 2px 8px 2px 2px; border-radius: 999px; }
+.zc-card .lock .gold svg { width: 22px; height: 22px; } .zc-card .lock .gold b { font-size: 13px; font-family: var(--zc-pop); font-weight: 400; display: inline; }
+.zc-card.ura.locked .art, .zc-card.ura.locked .body { filter: brightness(.7); }
+.zc-card .lock span.gold { display: inline-flex; }
+.zc-root.zc-short .zc-skins .zc-panel { width: min(720px, 98%); }
+.zc-root.zc-short .zc-skinlist { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.zc-root.zc-short .zc-skin .pv { width: 84px; height: 62px; }
+.zc-card .rib svg, .zc-card .num svg { position: static; width: 14px; height: 14px; }
+.zc-card .num svg { width: 20px; height: 20px; }
+.zc-card.ura .lock { bottom: auto; height: 62px; padding-top: 6px; justify-content: center; flex-direction: row; gap: 6px; }
+.zc-root.zc-short .zc-card.ura .lock { height: 44px; }

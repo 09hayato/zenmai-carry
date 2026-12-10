@@ -56,7 +56,7 @@ renderer.setPixelRatio(Math.min(2, devicePixelRatio));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SCENE_COLORS.background);
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
-scene.add(createLights(THREE).object);
+scene.add(createLights(THREE, new URLSearchParams(location.search).get('theme')).object);
 const info = document.getElementById('info');
 const q = new URLSearchParams(location.search);
 
@@ -102,7 +102,7 @@ function buildCartMode() {
   root.add(floor.object);
   const bg = createBackground(THREE, { id: 'cart', parts: [{ type: 'girder', x1: -10, y1: 0, x2: 10, y2: 0 }] });
   root.add(bg.object);
-  const cart = createCart(THREE);
+  const cart = createCart(THREE, new URLSearchParams(location.search).get('skin') || 'default');
   cart.object.position.y = -CART_DIMS.wheelY + CART_DIMS.wheelR;
   root.add(cart.object);
   scene.add(root);
@@ -180,7 +180,7 @@ function buildCourseMode(idx) {
     items.push({ p, v, s: { offset: { x: 0, y: 0 }, open: 0, press: 0, angle: 0, active: false } });
   }
   const bg = createBackground(THREE, course); root.add(bg.object);
-  const cart = createCart(THREE);
+  const cart = createCart(THREE, new URLSearchParams(location.search).get('skin') || 'default');
   cart.object.position.set(course.spawn.x, course.spawn.y - CART_DIMS.wheelY + CART_DIMS.wheelR, 0);
   root.add(cart.object);
   scene.add(root);

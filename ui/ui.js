@@ -23,7 +23,7 @@ const WORLDS = {
 };
 
 const SAVE_KEY = 'zenmai.v1.settings';
-const DEFAULT_SETTINGS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto', autoFullscreen: true, orientation: 'auto' };
+const DEFAULT_SETTINGS = { sound: 0.8, shadows: false, gyroSensitivity: 1, gyroInvert: false, control: 'auto', autoFullscreen: true, orientation: 'auto', tiltSmooth: 0 };
 const DEFAULT_DESC = {
   c1: '傾きとリフト、バネをおぼえる最初の部屋。',
   c2: 'ベルト、シーソー、送風口、崩れる足場。',
@@ -66,7 +66,7 @@ export function initUI(root, handlers = {}, opts = {}) {
   // ---------- 画面切替 ----------
   let current = null, backTo = 'title';
   const INGAME = ['hud', 'pause'];
-  function showScreen(name) {
+  function showScreen(name, so = {}) {
     if (name === 'settings' || name === 'help') {
       if (current !== 'settings' && current !== 'help') backTo = current || 'title';
     }
@@ -80,6 +80,8 @@ export function initUI(root, handlers = {}, opts = {}) {
     if (name !== 'hud') resetInput();
     if (name === 'hud' && padEnabled()) flashHint();
     if (name === 'settings') renderSettings();
+    if (name === 'skins') renderSkins();
+    { const pr = $('[data-k=preason]'); if (pr) pr.hidden = !(name === 'pause' && so.reason === 'away'); }
     if (name === 'pause') $('[data-k=pstat]').textContent = `${fmtTime(hudState.time)} ・ ボルト ${hudState.bolts}/${hudState.boltsTotal} ・ こわれた ${hudState.breaks}回`;
     const first = el.querySelector(`.zc-screen.on[data-s="${name}"] .zc-btn:not([disabled])`);
     if (first && !(touchForced ?? touchMode)) first.focus({ preventScroll: true });
@@ -93,6 +95,9 @@ export function initUI(root, handlers = {}, opts = {}) {
     const act = b.dataset.act;
     switch (act) {
       case 'play': go('select'); break;
+      case 'skins': go('skins'); break;
+      case 'buy': buySkin(b.dataset.id); break;
+      case 'equip': call('onEquipSkin', b.dataset.id); toast('そうびしました'); break;
       case 'world': {
         const w = +b.dataset.w;
         if (!worldUnlocked(w)) { toast('前のワールドのコースをクリアすると遊べます'); break; }
@@ -121,12 +126,16 @@ export function initUI(root, handlers = {}, opts = {}) {
       case 'course': {
         const c = courses.find(c => c.id === b.dataset.id);
         if (!c) break;
-        if (!c.unlocked) { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); toast('前のコースをクリアすると遊べます'); break; }
+        if (!c.unlocked) {
+          b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
+          toast(c.ura ? `金メダルを ${c.goldCount ?? 0}/${c.needGold ?? 5} 集めると遊べます` : '前のコースをクリアすると遊べます'); break;
+        }
         lastCourse = c.id; go('hud', 'onStart', c.id); break;
       }
     }
   });
   window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && current === 'skins') { e.preventDefault(); e.stopPropagation(); if (confirmEl.classList.contains('on')) confirmEl.classList.remove('on'); else go('title'); return; }
     if (e.key === 'Escape' && (current === 'settings' || current === 'help')) { e.preventDefault(); e.stopPropagation(); go(backTo); }
   }, true);
 
@@ -156,7 +165,7 @@ export function initUI(root, handlers = {}, opts = {}) {
   }
   let curWorld = null;
   const worldOf = c => c.world ?? 1;
-  const isSpecial = (c, i) => c.special === true || /^c(10|20|30|40|50)$/.test(c.id) || (c.special == null && (i + 1) % 10 === 0 && courses.length >= 10);
+  const isSpecial = (c, i) => !c.ura && c.special === true || /^c(10|20|30|40|50)$/.test(c.id) || (c.special == null && (i + 1) % 10 === 0 && courses.length >= 10);
   const worldNums = () => [...new Set(courses.map(worldOf))].sort((a, b) => a - b);
   const worldUnlocked = w => courses.some(c => worldOf(c) === w && c.unlocked);
   const sceneCache = {};
@@ -181,8 +190,8 @@ export function initUI(root, handlers = {}, opts = {}) {
     const ws = worldNums(), W = w => opts.worlds?.[w] || WORLDS[w] || { name: `ワールド${w}`, theme: 'forest', col: '#6f9a5a' };
     $('.zc-tabs').innerHTML = ws.map(w => {
       const un = worldUnlocked(w), got = courses.filter(c => worldOf(c) === w);
-      const done = got.filter(c => c.best && c.best.time != null).length;
-      return `<button class="zc-tab ${w === curWorld ? 'on' : ''} ${un ? '' : 'locked'}" data-act="world" data-w="${w}" style="--wc:${W(w).col}">${un ? '' : `<span class="lk">${ICON.lock}</span>`}<span class="wn">${w}</span><span class="wt">${esc(W(w).name)}</span><span class="wp">${un ? `${done}/${got.length}` : ''}</span></button>`;
+      const norm = got.filter(c => !c.ura), done = norm.filter(c => c.best && c.best.time != null).length;
+      return `<button class="zc-tab ${w === curWorld ? 'on' : ''} ${un ? '' : 'locked'}" data-act="world" data-w="${w}" style="--wc:${W(w).col}">${un ? '' : `<span class="lk">${ICON.lock}</span>`}<span class="wn">${w}</span><span class="wt">${esc(W(w).name)}</span><span class="wp">${un ? `${done}/${norm.length}` : ''}</span></button>`;
     }).join('');
     el.dataset.world = curWorld; $('[data-s=select]').dataset.world = curWorld;
     applyWorldScene();
@@ -191,10 +200,11 @@ export function initUI(root, handlers = {}, opts = {}) {
       const best = b.time != null
         ? `<div class="m">${medalSVG(b.medal)}</div><div><b>${fmtTime(b.time)}</b></div>`
         : `<div class="m none">${medalSVG(null)}</div><div class="none">--</div>`;
-      return `<button class="zc-card ${c.unlocked ? '' : 'locked'} ${sp ? 'special' : ''}" data-act="course" data-id="${esc(c.id)}" aria-label="${esc(c.name)}">
-        <div class="art">${miniArt(curWorld, i, sp)}<div class="num">${i + 1}</div>${sp ? `<div class="rib">${ICON.star}腕試し</div>` : ''}</div>
+      const ura = !!c.ura;
+      return `<button class="zc-card ${c.unlocked ? '' : 'locked'} ${sp ? 'special' : ''} ${ura ? 'ura' : ''}" data-act="course" data-id="${esc(c.id)}" aria-label="${esc(c.name)}">
+        <div class="art">${ura ? uraArt(curWorld) : miniArt(curWorld, i, sp)}<div class="num">${ura ? ICON.moon : i + 1}</div>${sp ? `<div class="rib">${ICON.star}腕試し</div>` : ''}${ura ? `<div class="rib ura">${ICON.moon}裏</div>` : ''}</div>
         <div class="body"><div class="name">${esc(c.name)}</div><div class="best">${best}</div></div>
-        <div class="lock">${ICON.lock}<span>前のコースをクリアで解放</span></div></button>`;
+        <div class="lock">${ICON.lock}${ura ? `<span class="gold">${medalSVG('gold')}<b>${c.goldCount ?? 0}/${c.needGold ?? 5}</b></span>` : '<span>前のコースをクリアで解放</span>'}</div></button>`;
     }).join('');
   }
 
@@ -260,7 +270,7 @@ export function initUI(root, handlers = {}, opts = {}) {
       </div>
       <div class="zc-rows">
         <div class="zc-row"><span class="ic">${ICON.clock}</span>タイム<span class="v">${fmtTime(r.time)}</span></div>
-        <div class="zc-row"><span class="ic">${ICON.bolt}</span>ボルト<span class="v">${r.bolts ?? 0}<small style="font-size:14px;opacity:.6"> / ${r.boltsTotal ?? 0}</small></span></div>
+        <div class="zc-row"><span class="ic">${ICON.bolt}</span>ボルト${r.boltsGained != null ? `<span class="tag">+${r.boltsGained}${r.boltsMax != null ? `（最大 ${r.boltsMax}）` : ''}</span>` : ''}<span class="v">${r.bolts ?? 0}<small style="font-size:14px;opacity:.6"> / ${r.boltsTotal ?? 0}</small></span></div>
         <div class="zc-row"><span class="ic">${ICON.crack}</span>こわれた回数${(r.breaks ?? 0) === 0 ? '<span class="tag">ノーミス</span>' : ''}<span class="v">${r.breaks ?? 0}</span></div>
         <div class="zc-row"><span class="ic">${ICON.goldgear}</span>黄金の歯車<span class="v">${r.goldgear ? '見つけた！' : '―'}</span></div>
         <div class="zc-row total">合計<span class="v" data-k="score">0</span><small style="font-weight:900;margin-left:2px">点</small></div>
@@ -311,6 +321,7 @@ export function initUI(root, handlers = {}, opts = {}) {
   function renderSettings() {
     const box = $('.zc-set');
     const seg = (key, opts2) => `<div class="zc-seg" data-seg="${key}">${opts2.map(([v, l]) => `<button data-v="${v}" class="${settings[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    const segN = (key, o) => `<div class="zc-seg" data-seg="${key}" data-num="1">${o.map(([v, l]) => `<button data-v="${v}" class="${+settings[key] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
     const range = (key, min, max, step, fmt) => `<div class="zc-range"><input type="range" data-range="${key}" min="${min}" max="${max}" step="${step}" value="${settings[key]}"><output>${fmt(settings[key])}</output></div>`;
     const tog = key => `<button class="zc-tog ${settings[key] ? 'on' : ''}" data-tog="${key}" aria-pressed="${settings[key]}"></button>`;
     box.innerHTML = `
@@ -324,6 +335,7 @@ export function initUI(root, handlers = {}, opts = {}) {
       <div class="sec">傾きの操作</div>
       <label>操作のしかた<small>自動＝センサーが使えればセンサー、だめならスワイプ</small></label>${seg('control', [['auto', '自動'], ['gyro', 'センサー'], ['swipe', 'スワイプ']])}
       <label>センサーの感度<small>±5°くらいは水平とみなします</small></label>${range('gyroSensitivity', 0.5, 2, 0.1, v => '×' + (+v).toFixed(1))}
+      <label>傾きの追従<small>画面が傾くはやさです。酔いやすい人は「なめらか」がおすすめです</small></label>${segN('tiltSmooth', [[0, 'なめらか'], [1, 'ふつう'], [2, 'すばやい']])}
       <label>左右を反対にする</label>${tog('gyroInvert')}
       <label>傾きセンサー<small class="zc-gyro-status" data-k="gyrost2"></small></label>
       <div class="zc-btns row" style="justify-content:flex-end;gap:8px">
@@ -345,7 +357,7 @@ export function initUI(root, handlers = {}, opts = {}) {
     const t = e.target.closest('[data-tog]');
     if (t) { const k = t.dataset.tog; settings[k] = !settings[k]; t.classList.toggle('on', settings[k]); t.setAttribute('aria-pressed', settings[k]); changed(); return; }
     const sb = e.target.closest('[data-seg] button');
-    if (sb) { const k = sb.parentElement.dataset.seg; settings[k] = sb.dataset.v; sb.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === sb)); changed(); updatePad(); if (k === 'orientation') applyOrientation(true); }
+    if (sb) { const k = sb.parentElement.dataset.seg; settings[k] = sb.parentElement.dataset.num ? +sb.dataset.v : sb.dataset.v; sb.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === sb)); changed(); updatePad(); if (k === 'orientation') applyOrientation(true); }
   });
   function changed() { sanitize(settings); saveSettings(); call('onSettings', { ...settings }); }
 
@@ -395,6 +407,37 @@ export function initUI(root, handlers = {}, opts = {}) {
     $('[data-k=gyrobtn]').style.display = showTitleBtn ? '' : 'none';
     $('[data-k=gyrost]').style.display = (touchForced ?? touchMode) ? '' : 'none';
     const b2 = $('[data-k=gyrobtn2]'); if (b2) b2.disabled = gyroState === 'granted';
+  }
+
+  // ---------- スキン ----------
+  let wallet = { bolts: 0, skins: [] };
+  const confirmEl = $('.zc-confirm');
+  function setWallet(w = {}) { wallet = { bolts: w.bolts ?? 0, skins: w.skins || [] }; if (current === 'skins') renderSkins(); }
+  function renderSkins() {
+    $('[data-k=wbolts]').textContent = wallet.bolts.toLocaleString();
+    $('.zc-skinlist').innerHTML = wallet.skins.map(s => `<div class="zc-skin ${s.equipped ? 'on' : ''}">
+      <div class="pv">${skinSVG(s.colors)}</div><div class="sn">${esc(s.name)}</div>
+      <div class="sp">${s.owned ? (s.price ? 'もっている' : '') : `<span class="ic">${ICON.bolt}</span>${s.price}`}</div>
+      ${s.equipped ? '<div class="zc-badge">そうび中</div>'
+        : s.owned ? `<button class="zc-btn small" data-act="equip" data-id="${esc(s.id)}">そうび</button>`
+        : `<button class="zc-btn small ${wallet.bolts >= s.price ? '' : 'sub'}" data-act="buy" data-id="${esc(s.id)}">買う（${s.price}）</button>`}</div>`).join('') || '<div class="zc-empty">スキンはまだありません</div>';
+  }
+  function askConfirm(msg, yes) {
+    return new Promise(res => {
+      $('[data-k=cmsg]').textContent = msg; $('[data-act=cyes]').textContent = yes; confirmEl.classList.add('on');
+      const done = v => { confirmEl.classList.remove('on'); confirmEl.removeEventListener('click', h); res(v); };
+      const h = e => { const a = e.target.closest('[data-act]')?.dataset.act; if (a === 'cyes') done(true); else if (a === 'cno' || e.target === confirmEl) done(false); };
+      confirmEl.addEventListener('click', h);
+    });
+  }
+  async function buySkin(id) {
+    const s = wallet.skins.find(x => x.id === id); if (!s || s.owned) return;
+    if (wallet.bolts < s.price) { toast(`ボルトが ${s.price - wallet.bolts} こ足りません`); return; }
+    if (!(await askConfirm(`「${s.name}」を ${s.price} ボルトで買いますか？`, `買う（${s.price}）`))) return;
+    const r = await Promise.resolve(call('onBuySkin', id));
+    if (r === 'ok') toast(`「${s.name}」を手に入れた！`);
+    else if (r === 'poor') toast('ボルトが足りません');
+    else if (r === 'owned') toast('もう持っています');
   }
 
   // ---------- 全画面 ----------
@@ -538,7 +581,7 @@ export function initUI(root, handlers = {}, opts = {}) {
     el, input,
     showScreen,
     get screen() { return current; },
-    setCourses, setHUD, showResult, toast, flash, countdown, setResume, setButtonLabels,
+    setCourses, setHUD, showResult, toast, flash, countdown, setResume, setButtonLabels, setWallet,
     get rotated() { return rotated; },
     setTouchVisible(v) { touchForced = v == null ? null : !!v; applyTouchClass(); refreshGyroUI(); updatePad(); },
     getSettings: () => ({ ...settings }),
@@ -553,6 +596,7 @@ export function initUI(root, handlers = {}, opts = {}) {
 function sanitize(s) {
   s.sound = clamp(+s.sound, 0, 1, DEFAULT_SETTINGS.sound);
   s.gyroSensitivity = clamp(+s.gyroSensitivity, 0.5, 2, 1);
+  s.tiltSmooth = [0, 1, 2].includes(+s.tiltSmooth) ? +s.tiltSmooth : 0;
   if (!['auto', 'landscape'].includes(s.orientation)) s.orientation = 'auto';
   s.shadows = !!s.shadows; s.gyroInvert = !!s.gyroInvert; s.autoFullscreen = s.autoFullscreen !== false;
   if (!['auto', 'gyro', 'swipe'].includes(s.control)) s.control = 'auto';
@@ -641,6 +685,21 @@ function courseArt(i) {
   return `<svg viewBox="0 0 270 110" preserveAspectRatio="xMidYMid slice"><defs>${grid}</defs><rect width="270" height="110" fill="${bg}"/><rect width="270" height="110" fill="url(#cg${i})"/><circle cx="40" cy="22" r="22" fill="#ffc56b" opacity=".18"/>${scenes[i % 3]}</svg>`;
 }
 
+function uraArt(world) {
+  const col = { 1: ['#1f3b34', '#2f5a46'], 2: ['#1b2f48', '#2a4a6a'], 3: ['#1b2145', '#34407a'] }[world] || ['#1b2145', '#34407a'];
+  return `<svg viewBox="0 0 150 60" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="ua${world}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col[0]}"/><stop offset="1" stop-color="${col[1]}"/></linearGradient></defs>
+    <rect width="150" height="60" fill="url(#ua${world})"/><circle cx="118" cy="16" r="9" fill="#f7eed9"/><circle cx="122" cy="13" r="8" fill="${col[0]}"/>
+    <g fill="#f7eed9" opacity=".8"><circle cx="20" cy="12" r="1"/><circle cx="52" cy="22" r="1.2"/><circle cx="84" cy="9" r="1"/><circle cx="104" cy="30" r="1"/><circle cx="34" cy="34" r=".8"/></g>
+    <path d="M0 46 Q 40 36 80 48 T 150 42" fill="none" stroke="#b9c6e6" stroke-width="5" stroke-linecap="round" opacity=".9"/><path d="M0 46 Q 40 36 80 48 T 150 42" fill="none" stroke="#3f2616" stroke-width="1.2" stroke-dasharray="4 3"/></svg>`;
+}
+// スキンの色見本：車（荷台と車輪）とネジまる（頭とおなか）を2色で
+function skinSVG(colors = ['#d8b45c', '#efe0bf']) {
+  const [c1, c2] = colors;
+  return `<svg viewBox="0 0 80 60"><rect x="6" y="38" width="68" height="9" rx="3" fill="${c1}" stroke="#3f2616" stroke-width="2"/><rect x="6" y="38" width="68" height="3" fill="${c2}" opacity=".7"/>
+    <circle cx="22" cy="50" r="7" fill="${c2}" stroke="#3f2616" stroke-width="2"/><circle cx="22" cy="50" r="3" fill="${c1}"/><circle cx="58" cy="50" r="7" fill="${c2}" stroke="#3f2616" stroke-width="2"/><circle cx="58" cy="50" r="3" fill="${c1}"/>
+    <rect x="30" y="24" width="20" height="15" rx="6" fill="${c2}" stroke="#3f2616" stroke-width="2"/><circle cx="40" cy="17" r="10" fill="${c1}" stroke="#3f2616" stroke-width="2"/>
+    <circle cx="36.5" cy="17" r="1.8" fill="#3f2616"/><circle cx="43.5" cy="17" r="1.8" fill="#3f2616"/><line x1="40" y1="7" x2="40" y2="2" stroke="#3f2616" stroke-width="2"/><circle cx="40" cy="2" r="2" fill="#ffc56b" stroke="#3f2616" stroke-width="1"/></svg>`;
+}
 function miniArt(world, i, special) {
   const bg = { 1: ['#7fae6a', '#5b8a52'], 2: ['#7fcad6', '#3a8ea4'], 3: ['#9fb0dc', '#5568a0'] }[world] || ['#7fae6a', '#5b8a52'];
   const gid = 'ma' + world + '_' + i;
@@ -654,6 +713,7 @@ function miniArt(world, i, special) {
     ${special ? '<path d="M118 36 l3 -9 l5 6 l5 -6 l3 9z" fill="#f2c443" stroke="#3f2616" stroke-width="1.2"/>' : ''}</svg>`;
 }
 const ICON = {
+  moon: `<svg viewBox="0 0 24 24" width="18" height="18"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="#f7eed9" stroke="#3f2616" stroke-width="2" stroke-linejoin="round"/></svg>`,
   star: `<svg viewBox="0 0 24 24" width="14" height="14"><path d="M12 2l3 6.5 7 .8-5.2 4.8 1.5 7L12 17.6 5.7 21l1.5-7L2 9.3l7-.8z" fill="#f2c443" stroke="#3f2616" stroke-width="2" stroke-linejoin="round"/></svg>`,
   bolt: `<svg viewBox="0 0 32 32"><path d="M16 3 27.3 9.5V22.5L16 29 4.7 22.5V9.5Z" fill="#f2c443" stroke="#3f2616" stroke-width="2.4" stroke-linejoin="round"/><circle cx="16" cy="16" r="5.2" fill="#8e6a24" stroke="#3f2616" stroke-width="2"/><path d="M8 11 16 6.5" stroke="#fff5c8" stroke-width="2" stroke-linecap="round" opacity=".8"/></svg>`,
   clock: `<svg viewBox="0 0 32 32"><rect x="13" y="1.5" width="6" height="4" rx="1" fill="#c9a04a" stroke="#3f2616" stroke-width="2"/><circle cx="16" cy="18" r="11.5" fill="#f7eed9" stroke="#3f2616" stroke-width="2.6"/><circle cx="16" cy="18" r="8.5" fill="none" stroke="#c9a04a" stroke-width="1.6"/><path d="M16 18V11.5M16 18l4.5 2.5" stroke="#3f2616" stroke-width="2.4" stroke-linecap="round"/></svg>`,
@@ -685,6 +745,7 @@ function TEMPLATE(title, version) {
       <div class="zc-cont" hidden><button class="zc-btn" data-act="continue">つづきから</button><div class="zc-cont-info" data-k="resume"></div></div>
       <button class="zc-btn" data-act="play" data-k="playbtn">あそぶ</button>
       <button class="zc-btn sub" data-act="help">遊び方</button>
+      <button class="zc-btn sub" data-act="skins">スキン</button>
       <button class="zc-btn sub" data-act="settings">設定</button>
     </div>
     <div class="zc-gyro-row">
@@ -701,6 +762,16 @@ function TEMPLATE(title, version) {
     <h2 class="zc-head">コースをえらぶ</h2>
     <div class="zc-tabs"></div>
     <div class="zc-cards"></div>
+  </div>
+
+  <div class="zc-screen zc-skins zc-center" data-s="skins">
+    <div class="zc-panel">
+      <h2>スキン</h2>
+      <div class="zc-wallet"><span class="ic">${ICON.bolt}</span><span>もっているボルト</span><b data-k="wbolts">0</b></div>
+      <div class="zc-skinlist"></div>
+      <div class="zc-btns row"><button class="zc-btn" data-act="toTitle">もどる</button></div>
+    </div>
+    <div class="zc-confirm"><div class="zc-panel"><p data-k="cmsg"></p><div class="zc-btns row"><button class="zc-btn sub" data-act="cno">やめる</button><button class="zc-btn" data-act="cyes">買う</button></div></div></div>
   </div>
 
   <div class="zc-screen zc-hud" data-s="hud">
@@ -733,6 +804,7 @@ function TEMPLATE(title, version) {
   <div class="zc-screen zc-pause zc-dim zc-center" data-s="pause">
     <div class="zc-panel">
       <h2>ひとやすみ</h2>
+      <div class="zc-away" data-k="preason" hidden>ポーズ中（画面を離れました）</div>
       <div class="stat" data-k="pstat"></div>
       <div class="zc-btns">
         <button class="zc-btn" data-act="resume">つづける</button>

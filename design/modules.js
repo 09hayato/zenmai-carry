@@ -20,8 +20,8 @@ export const MODS = {
     parts: [lift(0, 0, 4.2, 0, 0, dy, speed), W(4.35, 0, 1.2), bolt(2.1, 1.8), bolt(2.1, dy - 0.8),
       G(4.25, dy, 12.25, dy), ...bolts(6, dy, 11.5, dy, 3)],
   }),
-  // バネ板（B）で高い段へ。h=3.1 は標準、power=9.7 なら h=4.0
-  springUp: ({ h = 3.1, power = 8.5 } = {}) => ({
+  // バネ板（B）で高い段へ。power は段 h にくらべて余裕をもたせる（傾きの追従が遅くても壁を越えられる）
+  springUp: ({ h = 3.1, power = h > 3.5 ? 10.6 : 9.7 } = {}) => ({
     len: 18.2, dy: h,
     parts: [G(0, 0, 8, 0), ...bolts(1.5, 0, 7, 0, 3), spring(9.1, 0, 2.2, power), W(10.2, 0, h), bolt(9.1, 2.0), bolt(9.9, h + 0.6),
       G(10.2, h, 18.2, h), ...bolts(12, h, 17, h, 3)],
@@ -63,13 +63,13 @@ export const MODS = {
   // シャトル（A を押している間、横へゆっくり動く足場）で水路をわたる
   shuttleHop: ({ span = 6 } = {}) => ({
     len: 6.2 + span + 1.2 + 8, dy: 0,
-    parts: [G(0, 0, 5, 0), shuttle(6.2, 0, 6.2 + span, 0, 2.4, 1.2), G(6.2 + span + 1.2, 0, 6.2 + span + 9.2, 0),
+    parts: [G(0, 0, 5.2, 0), shuttle(6.2, 0, 6.2 + span, 0, 2.4, 1.2), G(6.2 + span + 1.2, 0, 6.2 + span + 9.2, 0),
       bolt(6.2 + span / 2, 1.4), ...bolts(6.2 + span + 3, 0, 6.2 + span + 8, 0, 3)],
   }),
   // 斜めに上がるシャトル（右上へ）
   shuttleDiag: ({ span = 6, rise = 2 } = {}) => ({
     len: 4 + span + 1.2 + 8, dy: rise,
-    parts: [G(0, 0, 2.8, 0), shuttle(4, 0, 4 + span, rise, 2.4, 1.2), G(4 + span + 1.2, rise, 4 + span + 9.2, rise),
+    parts: [G(0, 0, 3.0, 0), shuttle(4, 0, 4 + span, rise, 2.4, 1.2), G(4 + span + 1.2, rise, 4 + span + 9.2, rise),
       bolt(4 + span / 2, rise / 2 + 1.4), ...bolts(4 + span + 3, rise, 4 + span + 8, rise, 3)],
   }),
   // 波に揺れる浮き台をつなぐ
@@ -90,6 +90,73 @@ export const MODS = {
     len, dy: 0,
     parts: [G(0, 0, len, 0), current(len / 2, 0, len - 10, 2.4, fx, 0), ...bolts(3, 0, len - 3, 0, 6)],
   }),
+
+  // ===== 裏ステージ用の「詰め込み」部品（床を短く、ギミックを重ねる）=====
+  // ベルトの上に振り子ハンマー
+  hbelt: ({ period = 4.0, amp = 1.35, speed = -1.6 } = {}) => ({
+    len: 14, dy: 0,
+    parts: [G(0, 0, 3, 0), belt(3, 0, 11, 0, speed), G(11, 0, 14, 0), hammer(7, 4.7, 3, amp, period), ...bolts(1, 0, 2.5, 0, 1), ...bolts(4, 0, 10, 0, 3), bolt(12.5, 0)],
+  }),
+  // 崩れる足場の上に振り子ハンマー
+  hcrumble: ({ period = 4.0, amp = 1.35 } = {}) => ({
+    len: 13.5, dy: 0,
+    parts: [G(0, 0, 3, 0), crumble(3, 0, 4.2, 0), crumble(4.2, 0, 5.4, 0), crumble(5.4, 0, 6.6, 0), crumble(6.6, 0, 7.8, 0), G(7.8, 0, 13.5, 0),
+      hammer(5.4, 4.7, 3, amp, period), ...bolts(4, 0, 7.5, 0, 2), ...bolts(9.5, 0, 12.5, 0, 2)],
+  }),
+  // ハンマーの下をくぐってバネ板へ
+  hspring: ({ h = 3.1, power = h > 3.5 ? 10.6 : 9.7, period = 4.0, amp = 1.35 } = {}) => ({
+    len: 15.2, dy: h,
+    parts: [G(0, 0, 8, 0), hammer(3.8, 4.7, 3, amp, period), spring(8.1, 0, 2.2, power), W(9.2, 0, h), bolt(8.1, 2.0), bolt(8.9, h + 0.6),
+      G(9.2, h, 15.2, h), ...bolts(1, 0, 6, 0, 2), ...bolts(11, h, 14.5, h, 2)],
+  }),
+  // シーソーから崩れる足場へ
+  scrumble: () => ({
+    len: 14.3, dy: -0.54,
+    parts: [G(0, 0, 1.2, 0), seesaw(3.1, 0, 6, 0.18), G(6.15, -0.54, 6.85, -0.54), crumble(6.85, -0.54, 8.05, -0.54), crumble(8.05, -0.54, 9.25, -0.54), crumble(9.25, -0.54, 10.45, -0.54),
+      G(10.45, -0.54, 14.3, -0.54), bolt(3.1, 1.1), ...bolts(7, -0.54, 10, -0.54, 2), ...bolts(11.5, -0.54, 13.8, -0.54, 2)],
+  }),
+  // リフトで上がった先にハンマー
+  liftHammer: ({ dy = 3.8, speed = 1.6, period = 4.0, amp = 1.35 } = {}) => ({
+    len: 12.25, dy,
+    parts: [lift(0, 0, 4.2, 0, 0, dy, speed), W(4.35, 0, 1.2), bolt(2.1, 1.8), bolt(2.1, dy - 0.8), G(4.25, dy, 12.25, dy),
+      hammer(8.2, dy + 4.7, 3, amp, period), ...bolts(5, dy, 7, dy, 1), ...bolts(10, dy, 11.5, dy, 2)],
+  }),
+  // 送風口で上がった先がベルト
+  fanBelt: ({ speed = -1.6 } = {}) => ({
+    len: 14.4, dy: 3.4,
+    parts: [G(0, 0, 6.3, 0), W(6.3, 0, 3.4), fan(4.1, 0, 4.2, 5.4, 0, 11.5), bolt(4.1, 2.2), bolt(4.1, 4.0), bolt(1.5, 0),
+      belt(5.4, 3.4, 10.4, 3.4, speed), G(10.4, 3.4, 14.4, 3.4), ...bolts(6, 3.4, 10, 3.4, 2), bolt(12, 3.4)],
+  }),
+  // シャトルを降りたら崩れる足場
+  shuttleCrumble: ({ span = 6 } = {}) => {
+    const e = 6.2 + span + 1.2;
+    return { len: e + 9, dy: 0,
+      parts: [G(0, 0, 5.2, 0), shuttle(6.2, 0, 6.2 + span, 0, 2.4, 1.2), crumble(e, 0, e + 1.2, 0), crumble(e + 1.2, 0, e + 2.4, 0), crumble(e + 2.4, 0, e + 3.6, 0), crumble(e + 3.6, 0, e + 4.8, 0),
+        G(e + 4.8, 0, e + 9, 0), bolt(6.2 + span / 2, 1.4), ...bolts(e + 1, 0, e + 4, 0, 2), bolt(e + 6.5, 0)] };
+  },
+  // シャトルを降りたら浮き台
+  shuttleBuoy: ({ span = 6, n = 2 } = {}) => {
+    const e = 6.2 + span + 1.2, parts = [G(0, 0, 5.2, 0), shuttle(6.2, 0, 6.2 + span, 0, 2.4, 1.2), bolt(6.2 + span / 2, 1.4)];
+    for (let i = 0; i < n; i++) { const x = +(e + 1.5 + 3.6 * i).toFixed(2); parts.push({ ...buoy(x, 0, 3, 0.2, 0.1, 3.4), phase: 0 }, bolt(x, 1.3)); }
+    const f = +(e + 3.6 * n).toFixed(2);
+    parts.push(G(f - 0.3, -0.3, f + 0.9, 0), G(f + 0.9, 0, f + 5.9, 0), ...bolts(f + 2, 0, f + 5, 0, 2));
+    return { len: +(f + 5.9).toFixed(2), dy: 0, parts };
+  },
+  // 浮き台の上にハンマー
+  buoyHammer: ({ period = 4.0, amp = 1.35 } = {}) => {
+    const parts = [G(0, 0, 1.6, 0)];
+    for (let i = 0; i < 3; i++) parts.push({ ...buoy(+(3.1 + 3.6 * i).toFixed(2), 0, 3, 0.2, 0.1, 3.4), phase: 0 }, bolt(+(3.1 + 3.6 * i).toFixed(2), 1.3));
+    parts.push(hammer(6.7, 4.7, 3, amp, period), G(10.4, -0.3, 11.6, 0), G(11.6, 0, 15.6, 0), ...bolts(12.5, 0, 15, 0, 2));
+    return { len: 15.6, dy: 0, parts };
+  },
+  // 向かい潮の中の浮き台
+  currentBuoy: ({ fx = -2.6, n = 3 } = {}) => {
+    const parts = [G(0, 0, 1.6, 0)];
+    for (let i = 0; i < n; i++) parts.push({ ...buoy(+(3.1 + 3.6 * i).toFixed(2), 0, 3, 0.2, 0.1, 3.4), phase: 0 }, bolt(+(3.1 + 3.6 * i).toFixed(2), 1.3));
+    const e = 1.6 + 3.6 * n - 0.3;
+    parts.push(current(+((1.6 + e + 0.5) / 2).toFixed(2), 0, +(e - 1.1).toFixed(2), 2.4, fx, 0), G(+e.toFixed(2), -0.3, +(e + 1.2).toFixed(2), 0), G(+(e + 1.2).toFixed(2), 0, +(e + 5).toFixed(2), 0), bolt(+(e + 3).toFixed(2), 0));
+    return { len: +(e + 5).toFixed(2), dy: 0, parts };
+  },
 };
 
 // 組み立て。ローカル座標のモジュールを順に平行移動してつなぎ、最後にゴールをおく
