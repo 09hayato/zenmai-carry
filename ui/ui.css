@@ -99,7 +99,7 @@
 .zc-title .zc-btns { width: min(300px, 80vw); }
 .zc-gyro-row { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .zc-gyro-note { font-size: 12px; color: var(--zc-cream); opacity: .8; text-align: center; }
-.zc-ver { position: absolute; right: 12px; bottom: 8px; font-size: 11px; color: rgba(247,238,217,.45); }
+.zc-ver { position: absolute; right: 12px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); font-size: 13px; font-weight: 700; letter-spacing: .04em; color: rgba(247,238,217,.85); text-shadow: 0 1px 2px rgba(0,0,0,.5); pointer-events: none; }
 
 /* ---------- コース選択 ---------- */
 .zc-select { flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 70px 16px 20px; }
