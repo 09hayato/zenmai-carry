@@ -594,3 +594,63 @@
 .zc-card .num svg { width: 20px; height: 20px; }
 .zc-card.ura .lock { bottom: auto; height: 62px; padding-top: 6px; justify-content: center; flex-direction: row; gap: 6px; }
 .zc-root.zc-short .zc-card.ura .lock { height: 44px; }
+
+/* ---------- スキン：鎖と鍵 ---------- */
+.zc-skin.locked .pv { filter: grayscale(.55) brightness(.9); }
+.zc-skin .cost { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; font-weight: 800; line-height: 1.2; flex-wrap: wrap; }
+.zc-skin .cost b { font-family: var(--zc-pop); font-weight: 400; font-size: 22px; } .zc-skin .cost .ic { width: 22px; height: 22px; }
+.zc-skin .cost.own { opacity: .7; font-size: 12px; }
+.zc-skin .need { font-size: 12px; font-weight: 800; color: var(--zc-red); min-height: 16px; }
+.zc-skin .zc-btn[aria-disabled=true] { opacity: .75; }
+.zc-chains { position: absolute; inset: 0; pointer-events: none; border-radius: 11px; overflow: hidden; z-index: 3; }
+.zc-chains .chains { position: absolute; inset: 0; width: 100%; height: 100%; filter: drop-shadow(0 2px 0 rgba(30,15,6,.4)); }
+.zc-chains .klock { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; padding: 6px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ecc977, #d2a850 60%, #a98030); border: 3px solid var(--zc-brown); box-shadow: 0 3px 0 rgba(30,15,6,.5); display: grid; place-items: center; }
+.zc-chains .klock svg { width: 100%; height: 100%; }
+.zc-skin { overflow: hidden; }
+.zc-skin.unchain .chains { animation: zc-chainfall .9s ease-in forwards; }
+.zc-skin.unchain .klock { animation: zc-lockfall .9s cubic-bezier(.5,0,.9,.6) forwards; }
+@keyframes zc-chainfall { 0% { transform: none; opacity: 1; } 25% { transform: scale(1.04); } 100% { transform: translateY(120%) rotate(8deg); opacity: 0; } }
+@keyframes zc-lockfall { 0% { transform: none; } 20% { transform: rotate(-18deg) scale(1.1); } 100% { transform: translateY(260%) rotate(40deg); opacity: 0; } }
+.zc-skinlist { overflow: visible; }
+.zc-medal .why { position: absolute; bottom: -22px; font-size: 12px; font-weight: 800; opacity: 0; white-space: nowrap; color: var(--zc-brown2); }
+.zc-medal.show .why { animation: zc-fadein .4s .9s forwards; }
+.zc-medal { margin-bottom: 18px; }
+
+.zc-par { font-size: 11px; font-weight: 700; opacity: .55; text-align: right; margin: -2px 4px 0; }
+
+.zc-skin.locked .sn, .zc-skin.locked .cost, .zc-skin.locked .need, .zc-skin.locked .zc-btn { position: relative; z-index: 4; text-shadow: 0 0 4px #fffaf0, 0 0 4px #fffaf0, 0 0 8px #fffaf0; }
+.zc-skin.locked .zc-btn { text-shadow: none; }
+.zc-skin.locked .cost { background: rgba(255,250,240,.82); padding: 2px 8px; border-radius: 10px; }
+.zc-chains .klock { z-index: 5; top: 38%; }
+.zc-chains { opacity: .92; }
+.zc-skin { min-height: 260px; }
+.zc-skin.locked .cost { margin-top: auto; }
+.zc-skin:not(.locked) .zc-btn, .zc-skin:not(.locked) .zc-badge { margin-top: auto; }
+.zc-chains .klock { top: 50%; }
+.zc-root.zc-short .zc-skin { min-height: 236px; }
+.zc-skin { min-height: 330px; } .zc-root.zc-short .zc-skin { min-height: 290px; }
+
+/* 鎖と鍵は絵（.pv）の部分だけ。名前・価格にはかからない */
+.zc-skin { min-height: 0; overflow: visible; }
+.zc-skin .pv { position: relative; width: 128px; height: 96px; border-radius: 10px; overflow: hidden; }
+.zc-skin .pv > svg:first-child { position: relative; z-index: 1; }
+.zc-skin .zc-chains { border-radius: 10px; }
+.zc-skin .zc-chains .klock { width: 40px; height: 40px; margin: -20px 0 0 -20px; padding: 4px; top: 50%; }
+.zc-skin.locked .sn, .zc-skin.locked .cost, .zc-skin.locked .need, .zc-skin.locked .zc-btn { text-shadow: none; z-index: auto; }
+.zc-skin.locked .cost { background: none; padding: 0; margin-top: 0; }
+.zc-skin .sn { margin-top: 2px; }
+.zc-skinlist { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); }
+/* 低い画面：横向きカード（左に絵と名前、右に価格とボタン） */
+.zc-root.zc-short .zc-skinlist { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.zc-root.zc-short .zc-skin { min-height: 0; display: grid; grid-template-columns: 112px 1fr; grid-auto-rows: auto; column-gap: 12px; row-gap: 2px; align-items: center; justify-items: start; text-align: left; padding: 8px 12px; }
+.zc-root.zc-short .zc-skin .pv { grid-row: 1 / span 4; width: 112px; height: 84px; justify-self: center; }
+.zc-root.zc-short .zc-skin .sn { margin: 0; font-size: 15px; }
+.zc-root.zc-short .zc-skin .cost { justify-content: flex-start; margin: 0; }
+.zc-root.zc-short .zc-skin .cost b { font-size: 20px; }
+.zc-root.zc-short .zc-skin .need { min-height: 14px; }
+.zc-root.zc-short .zc-skin .zc-btn, .zc-root.zc-short .zc-skin .zc-badge { margin-top: 0 !important; justify-self: start; }
+.zc-root.zc-short .zc-skin:not(.locked) .cost.own { display: none; }
+.zc-root.zc-short .zc-skinlist { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.zc-root.zc-short .zc-skin { grid-template-columns: 96px 1fr; padding: 8px; }
+.zc-root.zc-short .zc-skin .pv { width: 96px; height: 74px; }
+.zc-root.zc-short .zc-skin .cost { font-size: 11px; } .zc-root.zc-short .zc-skin .cost b { font-size: 18px; }

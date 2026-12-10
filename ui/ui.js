@@ -128,7 +128,7 @@ export function initUI(root, handlers = {}, opts = {}) {
         if (!c) break;
         if (!c.unlocked) {
           b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
-          toast(c.ura ? `金メダルを ${c.goldCount ?? 0}/${c.needGold ?? 5} 集めると遊べます` : '前のコースをクリアすると遊べます'); break;
+          toast(c.ura ? `金メダル ${c.goldCount ?? 0}/${c.needGold ?? 5}（ボルトとはぐるまを全部集めたコース）で遊べます` : '前のコースをクリアすると遊べます'); break;
         }
         lastCourse = c.id; go('hud', 'onStart', c.id); break;
       }
@@ -267,12 +267,14 @@ export function initUI(root, handlers = {}, opts = {}) {
         <div class="disc">${medalSVG(medal)}</div>
         <div class="zc-sparks">${Array.from({ length: 12 }, (_, i) => { const a = i / 12 * Math.PI * 2, d = 80 + (i % 3) * 16; return `<i style="--x:${(Math.cos(a) * d).toFixed(0)}px;--y:${(Math.sin(a) * d).toFixed(0)}px;animation-delay:${(0.75 + (i % 4) * 0.04).toFixed(2)}s"></i>`; }).join('')}</div>
         <div class="label">${{ gold: '金のゼンマイ', silver: '銀のゼンマイ', bronze: '銅のゼンマイ' }[medal] || '完走'}</div>
+        <div class="why">${{ gold: r.hasGear === false ? 'ボルト全部' : 'ボルトとはぐるま全部', silver: 'ボルト全部', bronze: 'クリア' }[medal] || ''}</div>
       </div>
       <div class="zc-rows">
         <div class="zc-row"><span class="ic">${ICON.clock}</span>タイム<span class="v">${fmtTime(r.time)}</span></div>
-        <div class="zc-row"><span class="ic">${ICON.bolt}</span>ボルト${r.boltsGained != null ? `<span class="tag">+${r.boltsGained}${r.boltsMax != null ? `（最大 ${r.boltsMax}）` : ''}</span>` : ''}<span class="v">${r.bolts ?? 0}<small style="font-size:14px;opacity:.6"> / ${r.boltsTotal ?? 0}</small></span></div>
+        <div class="zc-row"><span class="ic">${ICON.bolt}</span>ボルト${r.bolts != null && r.boltsGained != null ? `<span class="tag">+${r.boltsGained}${r.boltsMax != null ? `（最大 ${r.boltsMax}）` : ''}</span>` : ''}<span class="v">${r.bolts ?? r.boltsGained ?? 0}<small style="font-size:14px;opacity:.6"> / ${r.boltsTotal ?? 0}</small></span></div>
         <div class="zc-row"><span class="ic">${ICON.crack}</span>こわれた回数${(r.breaks ?? 0) === 0 ? '<span class="tag">ノーミス</span>' : ''}<span class="v">${r.breaks ?? 0}</span></div>
-        <div class="zc-row"><span class="ic">${ICON.goldgear}</span>黄金の歯車<span class="v">${r.goldgear ? '見つけた！' : '―'}</span></div>
+        ${r.hasGear === false ? '' : `<div class="zc-row"><span class="ic">${ICON.goldgear}</span>黄金の歯車<span class="v">${r.goldgear ? 'あり' : 'なし'}</span></div>`}
+        ${r.par && r.par.gold != null ? `<div class="zc-par">めやすタイム　金 ${fmtTime(r.par.gold)}　銀 ${fmtTime(r.par.silver)}</div>` : ''}
         <div class="zc-row total">合計<span class="v" data-k="score">0</span><small style="font-weight:900;margin-left:2px">点</small></div>
       </div>
       <div class="zc-newbest">${r.newBest ? '新記録！' : ''}</div>
@@ -413,14 +415,29 @@ export function initUI(root, handlers = {}, opts = {}) {
   let wallet = { bolts: 0, skins: [] };
   const confirmEl = $('.zc-confirm');
   function setWallet(w = {}) { wallet = { bolts: w.bolts ?? 0, skins: w.skins || [] }; if (current === 'skins') renderSkins(); }
+  let pendingBuy = null;
+  function chainsSVG() {
+    // 斜め2本の鎖（フェルトの輪＋縫い目）。viewBox 100x130 を伸縮して使う
+    const link = (x, y, rot, k) => `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${rot})"><ellipse rx="${k ? 6 : 4}" ry="${k ? 3.4 : 5.4}" fill="#9aa6b8" stroke="#3f2616" stroke-width="1.8"/><ellipse rx="${k ? 3.4 : 1.6}" ry="${k ? 1.4 : 3}" fill="#4a566e" opacity=".55"/></g>`;
+    let s = '';
+    for (const [x1, y1, x2, y2] of [[4, 6, 96, 124], [96, 6, 4, 124]]) {
+      const n = 14, ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+      for (let i = 0; i <= n; i++) s += link(x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n, ang + (i % 2 ? 90 : 0), i % 2);
+    }
+    return `<svg class="chains" viewBox="0 0 100 130" preserveAspectRatio="none">${s}</svg>`;
+  }
   function renderSkins() {
     $('[data-k=wbolts]').textContent = wallet.bolts.toLocaleString();
-    $('.zc-skinlist').innerHTML = wallet.skins.map(s => `<div class="zc-skin ${s.equipped ? 'on' : ''}">
-      <div class="pv">${skinSVG(s.colors)}</div><div class="sn">${esc(s.name)}</div>
-      <div class="sp">${s.owned ? (s.price ? 'もっている' : '') : `<span class="ic">${ICON.bolt}</span>${s.price}`}</div>
-      ${s.equipped ? '<div class="zc-badge">そうび中</div>'
-        : s.owned ? `<button class="zc-btn small" data-act="equip" data-id="${esc(s.id)}">そうび</button>`
-        : `<button class="zc-btn small ${wallet.bolts >= s.price ? '' : 'sub'}" data-act="buy" data-id="${esc(s.id)}">買う（${s.price}）</button>`}</div>`).join('') || '<div class="zc-empty">スキンはまだありません</div>';
+    $('.zc-skinlist').innerHTML = wallet.skins.map(s => {
+      const lockedNow = !s.owned, anim = pendingBuy === s.id && s.owned;
+      const need = Math.max(0, (s.price || 0) - wallet.bolts), can = need === 0;
+      return `<div class="zc-skin ${s.equipped ? 'on' : ''} ${lockedNow ? 'locked' : ''} ${anim ? 'unchain' : ''}">
+        <div class="pv">${skinSVG(s.colors)}${lockedNow || anim ? `<div class="zc-chains">${chainsSVG()}<div class="klock">${ICON.lock}</div></div>` : ''}</div><div class="sn">${esc(s.name)}</div>
+        ${lockedNow ? `<div class="cost"><span class="ic">${ICON.bolt}</span><b>${s.price}</b>ボルトでこうかん</div><div class="need">${can ? '　' : `あと ${need} ボルト`}</div>` : '<div class="cost own">もっている</div><div class="need">　</div>'}
+        ${s.equipped ? '<div class="zc-badge">そうび中</div>'
+          : s.owned ? `<button class="zc-btn small" data-act="equip" data-id="${esc(s.id)}">そうび</button>`
+          : `<button class="zc-btn small ${can ? '' : 'sub'}" data-act="buy" data-id="${esc(s.id)}" aria-disabled="${!can}">こうかんする</button>`}</div>`;
+    }).join('') || '<div class="zc-empty">スキンはまだありません</div>';
   }
   function askConfirm(msg, yes) {
     return new Promise(res => {
@@ -432,10 +449,12 @@ export function initUI(root, handlers = {}, opts = {}) {
   }
   async function buySkin(id) {
     const s = wallet.skins.find(x => x.id === id); if (!s || s.owned) return;
-    if (wallet.bolts < s.price) { toast(`ボルトが ${s.price - wallet.bolts} こ足りません`); return; }
-    if (!(await askConfirm(`「${s.name}」を ${s.price} ボルトで買いますか？`, `買う（${s.price}）`))) return;
+    if (wallet.bolts < s.price) { toast(`あと ${s.price - wallet.bolts} ボルト足りません`); return; }
+    if (!(await askConfirm(`「${s.name}」を ${s.price} ボルトでこうかんしますか？`, 'こうかんする'))) return;
+    pendingBuy = id; setTimeout(() => { pendingBuy = null; if (current === 'skins') renderSkins(); }, 1100);
     const r = await Promise.resolve(call('onBuySkin', id));
-    if (r === 'ok') toast(`「${s.name}」を手に入れた！`);
+    if (r !== 'ok') pendingBuy = null;
+    if (r === 'ok') toast(`「${s.name}」をこうかんした！`);
     else if (r === 'poor') toast('ボルトが足りません');
     else if (r === 'owned') toast('もう持っています');
   }
@@ -771,7 +790,7 @@ function TEMPLATE(title, version) {
       <div class="zc-skinlist"></div>
       <div class="zc-btns row"><button class="zc-btn" data-act="toTitle">もどる</button></div>
     </div>
-    <div class="zc-confirm"><div class="zc-panel"><p data-k="cmsg"></p><div class="zc-btns row"><button class="zc-btn sub" data-act="cno">やめる</button><button class="zc-btn" data-act="cyes">買う</button></div></div></div>
+    <div class="zc-confirm"><div class="zc-panel"><p data-k="cmsg"></p><div class="zc-btns row"><button class="zc-btn sub" data-act="cno">やめる</button><button class="zc-btn" data-act="cyes">こうかんする</button></div></div></div>
   </div>
 
   <div class="zc-screen zc-hud" data-s="hud">

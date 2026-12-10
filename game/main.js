@@ -1,10 +1,10 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210k';
-import { createRuntime } from './parts.js?v=20261210k';
-import { createInput } from './input.js?v=20261210k';
-import { createSfx } from './sfx.js?v=20261210k';
-import { save } from './save.js?v=20261210k';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210l';
+import { createRuntime } from './parts.js?v=20261210l';
+import { createInput } from './input.js?v=20261210l';
+import { createSfx } from './sfx.js?v=20261210l';
+import { save } from './save.js?v=20261210l';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -317,13 +317,16 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     const c = G_.course;
     const t = Math.round(G_.time * 100) / 100;
     const par = c.par || { gold: 90, silver: 120 };
-    const medal = t <= par.gold ? 'gold' : t <= par.silver ? 'silver' : 'bronze';
+    // メダルは集めた数で決まる：金＝ボルト全部＋黄金の歯車（歯車が無いコースはボルト全部）、銀＝ボルト全部、銅＝それ以外
+    const hasGear = c.parts.some(p => p.type === 'goldgear');
+    const allBolts = G_.bolts >= G_.boltsTotal;
+    const medal = allBolts && (!hasGear || G_.goldgear) ? 'gold' : allBolts ? 'silver' : 'bronze';
     const timeBonus = Math.max(0, Math.round((par.silver - t) * 5));
     const score = G_.bolts * 10 + (G_.goldgear ? 200 : 0) + (G_.breaks === 0 ? 300 : 0) + timeBonus;
     const newBest = save.record(c.id, { time: t, score, medal, bolts: G_.bolts });
     const idx = NORMAL.indexOf(c);
     G_.state = 'menu';
-    const r = { courseId: c.id, nextId: c.ura ? null : ((NORMAL[idx + 1] || {}).id || null), time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, score, medal, newBest, timeBonus, boltsGained: G_.bolts, boltsMax: (save.best()[c.id] || {}).bolts || G_.bolts };
+    const r = { courseId: c.id, nextId: c.ura ? null : ((NORMAL[idx + 1] || {}).id || null), time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, hasGear, score, medal, newBest, timeBonus, boltsGained: G_.bolts, boltsMax: (save.best()[c.id] || {}).bolts || G_.bolts };
     G_.lastResult = r;
     pushCourses(); pushWallet();
     updateResumeUI();
@@ -335,7 +338,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     // 解放は best から計算する：最初のコース、または1つ前のコースをクリア済み（旧セーブの unlocked 一覧も有効）
     const best = save.best(), un = save.unlocked();
     const gold = {};
-    NORMAL.forEach(c => { if (best[c.id] && best[c.id].medal === 'gold') gold[c.world ?? 1] = (gold[c.world ?? 1] || 0) + 1; });
+    NORMAL.forEach(c => { if (best[c.id] && best[c.id].medal === 'gold' && best[c.id].medalV === 2) gold[c.world ?? 1] = (gold[c.world ?? 1] || 0) + 1; });
     ui.setCourses(COURSES.map((c) => {
       const w = c.world ?? 1;
       let unlocked;

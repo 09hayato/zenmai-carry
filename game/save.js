@@ -14,12 +14,14 @@ export const save = {
     const all = get('best', {});
     const o = all[id];
     let newBest = false;
-    if (!o) { all[id] = { time: r.time, score: r.score, medal: r.medal, bolts: r.bolts || 0 }; newBest = true; }
+    if (!o) { all[id] = { time: r.time, score: r.score, medal: r.medal, bolts: r.bolts || 0, medalV: 2 }; newBest = true; }
     else {
       if ((r.bolts || 0) > (o.bolts || 0)) o.bolts = r.bolts;
       if (r.time < o.time) { o.time = r.time; newBest = true; }
       if (r.score > o.score) { o.score = r.score; newBest = true; }
-      if ((RANK[r.medal] || 0) > (RANK[o.medal] || 0)) o.medal = r.medal;
+      // メダルは集めた数で決まる（medalV:2 が新ルール）。旧データのメダルは高いほうを保持するが medalV が無いので金の数には入らない
+      const rn = RANK[r.medal] || 0, ro = RANK[o.medal] || 0;
+      if (rn > ro) { o.medal = r.medal; o.medalV = 2; } else if (rn === ro) o.medalV = 2;
     }
     set('best', all);
     return newBest;
