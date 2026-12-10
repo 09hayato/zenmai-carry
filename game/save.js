@@ -14,9 +14,10 @@ export const save = {
     const all = get('best', {});
     const o = all[id];
     let newBest = false;
-    if (!o) { all[id] = { time: r.time, score: r.score, medal: r.medal, bolts: r.bolts || 0, medalV: 2 }; newBest = true; }
+    if (!o) { all[id] = { time: r.time, score: r.score, medal: r.medal, bolts: r.bolts || 0, medalV: 2, ...(r.gear ? { gear: true } : {}) }; newBest = true; }
     else {
       if ((r.bolts || 0) > (o.bolts || 0)) o.bolts = r.bolts;
+      if (r.gear) o.gear = true;   // 黄金の歯車を取ったことがある
       if (r.time < o.time) { o.time = r.time; newBest = true; }
       if (r.score > o.score) { o.score = r.score; newBest = true; }
       // メダルは集めた数で決まる（medalV:2 が新ルール）。旧データのメダルは高いほうを保持するが medalV が無いので金の数には入らない

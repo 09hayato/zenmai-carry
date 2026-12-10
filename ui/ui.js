@@ -208,9 +208,17 @@ export function initUI(root, handlers = {}, opts = {}) {
       const ura = !!c.ura;
       return `<button class="zc-card ${c.unlocked ? '' : 'locked'} ${sp ? 'special' : ''} ${ura ? 'ura' : ''}" data-w="${curWorld}" data-act="course" data-id="${esc(c.id)}" aria-label="${esc(c.name)}">
         <div class="art">${ura ? uraArt(curWorld) : miniArt(curWorld, i, sp)}<div class="num">${ura ? ICON.moon : i + 1}</div>${sp ? `<div class="rib">${ICON.star}腕試し</div>` : ''}${ura ? `<div class="rib ura">${ICON.moon}裏</div>` : ''}</div>
-        <div class="body"><div class="name">${esc(c.name)}</div><div class="best">${best}</div></div>
+        <div class="body"><div class="name">${esc(c.name)}</div><div class="best">${best}</div>${got(c)}</div>
         <div class="lock">${ICON.lock}${ura ? `<span class="gold">${medalSVG('gold')}<b>${c.goldCount ?? 0}/${c.needGold ?? 5}</b></span>` : '<span>前のコースをクリアで解放</span>'}</div></button>`;
     }).join('');
+  }
+
+  // 集めた数（ボルト 取った最大数/総数、黄金の歯車 取ったか）
+  function got(c) {
+    if (c.boltsTotal == null) return '';
+    const n = Math.min((c.best && c.best.bolts) || 0, c.boltsTotal), all = c.boltsTotal > 0 && n >= c.boltsTotal;
+    return `<div class="got"><span class="gb ${all ? 'full' : ''}" title="ボルト">${ICON.bolt}<b>${n}</b><small>/${c.boltsTotal}</small></span>`
+      + (c.hasGear ? `<span class="gg ${c.gearGot ? 'on' : ''}" title="黄金の歯車${c.gearGot ? '（取得済み）' : '（まだ）'}">${ICON.goldgear}<b>${c.gearGot ? '1' : '0'}</b><small>/1</small></span>` : '') + '</div>';
   }
 
   // ---------- HUD ----------

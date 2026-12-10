@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-title" content="ゼンマイ">
 <meta name="theme-color" content="#12303a">
-<link rel="stylesheet" href="ui/ui.css?v=20261211a">
+<link rel="stylesheet" href="ui/ui.css?v=20261211b">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #12303a; touch-action: none; overscroll-behavior: none; }
   #stage { position: fixed; inset: 0; overflow: hidden; }
@@ -41,7 +41,7 @@ const boot = document.getElementById('boot');
 window.addEventListener('error', e => { err.textContent += e.message + '\n'; });
 try {
   // キャッシュ対策：更新のたびに V を上げる（ホーム画面に追加したアプリは古いファイルを長く保持するため）
-  const V = '20261211a';
+  const V = '20261211b';
   const THREE = await import('three');
   const models = await import('./design/models.js?v=' + V);
   const coursesMod = await import('./design/courses.js?v=' + V);   // COURSES と COURSES_URA（裏ステージ）を持つモジュール

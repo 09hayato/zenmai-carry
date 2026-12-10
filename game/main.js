@@ -1,10 +1,10 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210m';
-import { createRuntime } from './parts.js?v=20261210m';
-import { createInput } from './input.js?v=20261210m';
-import { createSfx } from './sfx.js?v=20261210m';
-import { save } from './save.js?v=20261210m';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261211b';
+import { createRuntime } from './parts.js?v=20261211b';
+import { createInput } from './input.js?v=20261211b';
+import { createSfx } from './sfx.js?v=20261211b';
+import { save } from './save.js?v=20261211b';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -332,7 +332,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     const medal = allBolts && (!hasGear || G_.goldgear) ? 'gold' : allBolts ? 'silver' : 'bronze';
     const timeBonus = Math.max(0, Math.round((par.silver - t) * 5));
     const score = G_.bolts * 10 + (G_.goldgear ? 200 : 0) + (G_.breaks === 0 ? 300 : 0) + timeBonus;
-    const newBest = save.record(c.id, { time: t, score, medal, bolts: G_.bolts });
+    const newBest = save.record(c.id, { time: t, score, medal, bolts: G_.bolts, gear: !!G_.goldgear });
     const idx = NORMAL.indexOf(c);
     G_.state = 'menu';
     const r = { courseId: c.id, nextId: c.ura ? null : ((NORMAL[idx + 1] || {}).id || null), time: t, bolts: G_.bolts, boltsTotal: G_.boltsTotal, breaks: G_.breaks, goldgear: G_.goldgear, hasGear, score, medal, newBest, timeBonus, boltsGained: G_.bolts, boltsMax: (save.best()[c.id] || {}).bolts || G_.bolts };
@@ -355,6 +355,9 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
       else { const i = NORMAL.indexOf(c); unlocked = i === 0 || !!best[NORMAL[i - 1].id] || un.includes(c.id); }
       return {
         id: c.id, name: c.name, world: w, theme: c.theme || null, desc: c.desc, unlocked, best: best[c.id] || null,
+        // 集めた数の表示用：ボルト総数・黄金の歯車の有無・取ったことがあるか（旧データは金メダルなら取得済み）
+        boltsTotal: c.parts.filter(p => p.type === 'bolt').length, hasGear: c.parts.some(p => p.type === 'goldgear'),
+        gearGot: !!(best[c.id] && (best[c.id].gear || (best[c.id].medal === 'gold' && best[c.id].medalV === 2))),
         ...(c.ura ? { ura: true, needGold: c.needGold ?? 5, goldCount: gold[w] || 0 } : {}),
       };
     }));

@@ -128,6 +128,12 @@
 .zc-card .best .m { width: 38px; height: 38px; flex: none; }
 .zc-card .best b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .zc-card .best .none { opacity: .55; }
+.zc-card .got { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.zc-card .got span { display: inline-flex; align-items: center; gap: 3px; }
+.zc-card .got svg { width: 18px; height: 18px; flex: none; }
+.zc-card .got small { opacity: .6; }
+.zc-card .got .gb.full b { color: #b07a10; }
+.zc-card .got .gg:not(.on) svg { filter: grayscale(1); opacity: .45; }
 .zc-card.locked { cursor: not-allowed; }
 .zc-card.locked .art, .zc-card.locked .body { filter: grayscale(1) brightness(.75); }
 .zc-card .lock {
