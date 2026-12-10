@@ -5,7 +5,7 @@
 //   liftHammer=リフトの先にハンマー / fanBelt=送風口の先がベルト / shuttleCrumble=シャトル→崩れる足場 / shuttleBuoy=シャトル→浮き台
 //   buoyHammer=浮き台の上にハンマー / currentBuoy=向かい潮の浮き台
 //   u4（空）：bounceUp=雲のトランポリン / hbounce=ハンマー越しの雲 / ferryHop・ferryDiag・ferryCrumble=自動往復足場
-import { buildCourse } from './modules.js?v=20261210i';
+import { buildCourse } from './modules.js?v=20261211c';
 
 export function makeUra() {
   const u1 = buildCourse('u1', '夜霧の時計塔', [

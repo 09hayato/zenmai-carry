@@ -1,10 +1,10 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261211b';
-import { createRuntime } from './parts.js?v=20261211b';
-import { createInput } from './input.js?v=20261211b';
-import { createSfx } from './sfx.js?v=20261211b';
-import { save } from './save.js?v=20261211b';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261211c';
+import { createRuntime } from './parts.js?v=20261211c';
+import { createInput } from './input.js?v=20261211c';
+import { createSfx } from './sfx.js?v=20261211c';
+import { save } from './save.js?v=20261211c';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -15,16 +15,19 @@ const ROTATING = new Set(['seesaw', 'rotor', 'hammer', 'spikes', 'turntable']);
 const CHUNK_W = 40;        // girder をまとめる幅(m)
 const ACT_X = 60, ACT_Y = 50; // この距離より遠い仕掛けは更新・描画しない
 
-export async function startGame({ canvas, ui, models, courses, THREE }) {
+export async function startGame({ canvas, ui, models, courses, skins: skinsMod, THREE }) {
   const NORMAL = Array.isArray(courses) ? courses : (courses.COURSES || courses.default || []);
   const URA = (!Array.isArray(courses) && courses.COURSES_URA) || [];
   URA.forEach(c => { c.ura = true; });
   const COURSES = [...NORMAL, ...URA.filter(u => !NORMAL.some(n => n.id === u.id))];
   // スキン（車とネジまるの見た目）。colors はデザイン側 createCart(THREE, skin) が使う
-  const SKINS = [
-    { id: 'default', name: 'ふつう', price: 0, colors: null },
-    { id: 'peach', name: '桃色フェルト', price: 60, colors: { body: 0xf2a7b5, cream: 0xf3ead2, rim: 0xf08aa0, head: 0xf2a7b5, belly: 0xffffff } },
-  ];
+  let SKINS = [{ id: 'default', name: 'ふつう', price: 0, colors: null }];
+  try {
+    const sm = skinsMod || await import('../design/skins.js');
+    const list = Array.isArray(sm) ? sm : (sm.SKINS || sm.default || []);
+    if (list.length) SKINS = list;
+  } catch (e) { console.warn('skins.js を読めませんでした', e); }
+
 
   // ---- 描画 ----
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -54,7 +57,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     if (L.rim && N.rim) { L.rim.color.copy(N.rim.color); L.rim.intensity = N.rim.intensity; }
     // デザイン側が theme の分岐を持たない場合の保険（既定の色のままなら sky / workshop の色にする）
     const isDefault = N.hemi && N.hemi.color.getHexString() === 'bfe8e6';
-    const T = { sky: { h: ['#cfe9ff', '#8fb4d8', 1.8], k: ['#fff3d6', 2.1] }, workshop: { h: ['#ffd9a8', '#3a2616', 1.1], k: ['#ffb870', 1.6] }, sky_night: { h: ['#9fb2e8', '#2c2a3a', 1.15], k: ['#d8e0ff', 1.5] }, workshop_dark: { h: ['#c98a5a', '#1f1410', 0.85], k: ['#ff9a50', 1.1], r: ['#ff6a4a', 0.55] } }[theme];
+    const T = { sky: { h: ['#cfe9ff', '#8fb4d8', 1.8], k: ['#fff3d6', 2.1] }, workshop: { h: ['#ffd9a8', '#3a2616', 1.1], k: ['#ffb870', 1.6] }, desert: { h: ['#ffe2b8', '#6a4a2a', 1.7], k: ['#ffd49a', 2.1] }, desert_storm: { h: ['#d9a46a', '#3a2412', 1.0], k: ['#e8a860', 1.2], r: ['#ff9a5a', 0.5] }, sky_night: { h: ['#9fb2e8', '#2c2a3a', 1.15], k: ['#d8e0ff', 1.5] }, workshop_dark: { h: ['#c98a5a', '#1f1410', 0.85], k: ['#ff9a50', 1.1], r: ['#ff6a4a', 0.55] } }[theme];
     if (T && isDefault && hemi) {
       hemi.color.set(T.h[0]); hemi.groundColor.set(T.h[1]); hemi.intensity = T.h[2];
       sun.color.set(T.k[0]); sun.intensity = T.k[1];
@@ -266,6 +269,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     buildCourse(course);
     applyLightTheme(course.theme);
     G_.sig = {};
+    if (G_.combo) { G_.combo = false; ui.setCombo && ui.setCombo(false); }
     G_.time = 0; G_.simTime = 0; G_.bolts = 0; G_.breaks = 0; G_.goldgear = false; G_.cpIndex = -1;
     G_.respawn = { x: course.spawn.x, y: course.spawn.y };
     G_.signNear.clear();
@@ -440,6 +444,10 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     G_.simTime += dt;
     const ctx = { a: input.a, b: input.b, time: G_.simTime, sfx, cart: body, sig: G_.sig };
     for (const rt of G_.runtimes) if (rt.active) rt.update(dt, ctx);
+    if (ui.setCombo) {
+      const c = G_.runtimes.some(r => (r.type === 'ablift' || r.type === 'magnet') && r.active && r.comboNear);
+      if (c !== G_.combo) { G_.combo = c; ui.setCombo(c); }
+    }
     if (G_.state !== 'play') return;
 
     G_.time += dt;
@@ -448,6 +456,10 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     G_.gravAngle = ang;
     const og0 = cartOrigin(body);
     const world = { colliders: near.colliders, gx: G * Math.sin(ang), gy: -G * Math.cos(ang), ax: 0, ay: 0 };
+    if (input.a && input.b) {
+      const mc = near.colliders.filter(c => c.magnet);
+      if (mc.length && G_.runtimes.some(r => r.type === 'magnet' && r.active && r.state.active)) world.mag = { cols: mc, tilt: input.tilt };
+    }
     for (const rt of G_.runtimes) {
       if (!rt.force || !rt.active) continue;
       const f = rt.force(og0.x, og0.y);

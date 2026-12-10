@@ -9,8 +9,8 @@
 // partState（ゲーム本体の取り決め）：{ t, offset:{x,y}, angle, open, press, shake, fallen, active, collected }
 //   update(dt) を partState なしで呼ぶと、プレビュー用に自分で動く（デモ動作）。
 
-import { getSkin } from './skins.js?v=20261210i';
-import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261210g';   // UI と共通のフェルト＋縫い目（canvas 生成）
+import { getSkin } from './skins.js?v=20261211c';
+import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261211c';   // UI と共通のフェルト＋縫い目（canvas 生成）
 
 
 // ---------------- パレット（Blender 版と同じ色） ----------------
@@ -380,6 +380,8 @@ const LANE_KINDS = {   // [上面, 側面]（色は ui/felt.js の FELT と同�
   turntable: ['mustard', 'brown'], // ターンテーブル
   ferry: ['cream', 'brown'],       // v5 自動往復の足場
   door: ['rust', 'brown'],         // v5 扉
+  ablift: ['teal', 'cream'],       // v6 ABリフト
+  magnet: ['teal', 'brown'],       // v6 磁石レール
 };
 const FELT_EXTRA = { ice: { base: '#cdeaf2', stitch: '#ffffff' }, iceDeep: { base: '#8fc4d8', stitch: '#f2fbff' } };
 let K_felt = {};
@@ -1338,6 +1340,65 @@ const BUILDERS = {
     };
   },
 
+  // ---- v6 AB同時押しのギミック ----
+  // ABリフト：A と B を両方押している間だけ終点へ進む。足場に A と B の札
+  ablift(T, p) {
+    const { G } = K;
+    const g = new T.Group();
+    const w = p.w || 2.4, dx = p.x2 - p.x1, dy = p.y2 - p.y1, dl = Math.hypot(dx, dy) || 1, ux = dx / dl, uy = dy / dl;
+    let b = builder(T);
+    b.beam(p.x1 - ux * 0.3, p.y1 - uy * 0.3 - 0.12, p.x2 + ux * 0.3, p.y2 + uy * 0.3 - 0.12, -0.42, 0.1, 0.1, C.ironDark);
+    b.beam(p.x1 - ux * 0.3, p.y1 - uy * 0.3 - 0.4, p.x2 + ux * 0.3, p.y2 + uy * 0.3 - 0.4, -0.42, 0.06, 0.06, C.ironDark);
+    for (const [ex, ey] of [[p.x1, p.y1], [p.x2, p.y2]]) b.add(G.box, C.copper, ex - ux * 0.35, ey - uy * 0.35 - 0.26, -0.4, 0, 0, 0, 0.14, 0.62, 0.2);
+    const na = Math.max(2, Math.floor(dl / 1.6));
+    for (let i = 0; i < na; i++) {                                   // 進行方向の矢印を2色（A=青緑、B=赤茶）で
+      const k = (i + 0.5) / na, cx = p.x1 + dx * k, cy = p.y1 + dy * k - 0.26;
+      for (const s of [-1, 1]) b.beam(cx - ux * 0.16 - uy * 0.12 * s, cy - uy * 0.16 + ux * 0.12 * s, cx + ux * 0.1, cy + uy * 0.1, -0.36, 0.05, 0.02, i % 2 ? C.copper : C.paint);
+    }
+    g.add(b.mesh());
+    const plat = new T.Group(); g.add(plat);
+    const lane = laneGroup(T, 'ablift', w); lane.position.x = -w / 2; plat.add(lane);
+    b = builder(T);
+    b.add(G.box, C.ironDark, 0, -0.34, -0.05, 0, 0, 0, w * 0.5, 0.12, 0.3);
+    for (const sx of [-1, 1]) b.disc(G.cyl12, C.brass, sx * w * 0.42, -0.15, 0.31, 0.08, 0.04);
+    plat.add(b.mesh());
+    addBadge(plat, 'A', -0.3, -0.15, 0.34, 0.3); addBadge(plat, 'B', 0.3, -0.15, 0.34, 0.3);
+    const lamp = new T.Mesh(G.cyl12, new T.MeshBasicMaterial({ color: '#7fd7ff' })); lamp.rotation.x = Math.PI / 2; lamp.scale.set(0.09, 0.05, 0.09); lamp.position.set(0, -0.15, 0.36); plat.add(lamp);
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        let ox, oy;
+        if (ps && ps.offset) { ox = ps.offset.x; oy = ps.offset.y; }
+        else { const k = 0.5 - 0.5 * Math.cos(t * 0.5); ox = dx * k; oy = dy * k; }
+        plat.position.set(p.x1 + ox, p.y1 + oy, 0);
+        lamp.material.color.set(ps && ps.press ? '#ffe36a' : '#7fd7ff');
+      },
+    };
+  },
+
+  // 磁石レール：A+B を両方押している間、車輪が吸いつく。N 極と S 極のしま、押している間は青く光る
+  magnet(T, p) {
+    const { G } = K;
+    const fr = segFrame(T, p.x1, p.y1, p.x2, p.y2);
+    const g = new T.Group();
+    const lane = laneGroup(T, 'magnet', fr.L); lane.position.set(fr.x1, fr.y1, 0); lane.rotation.z = fr.a; g.add(lane);
+    let b = builder(T).frame(fr.m);
+    const n = Math.max(1, Math.floor(fr.L / 1.1));
+    for (let i = 0; i < n; i++) {                                    // しま（赤と銀）と U 字磁石のマーク
+      const x = (i + 0.5) * fr.L / n, w = fr.L / n * 0.8;
+      b.add(G.box, i % 2 ? '#d85a4a' : '#c9d3dc', x, 0.0, 0.31, 0, 0, 0, w, 0.12, 0.02);
+      if (i % 3 === 1) { b.beam(x - 0.14, -0.3, x - 0.14, -0.14, 0.32, 0.06, 0.02, '#d85a4a'); b.beam(x + 0.14, -0.3, x + 0.14, -0.14, 0.32, 0.06, 0.02, '#c9d3dc'); b.beam(x - 0.14, -0.3, x + 0.14, -0.3, 0.32, 0.06, 0.02, C.ironDark); }
+    }
+    g.add(b.mesh());
+    const glowMat = new T.MeshBasicMaterial({ color: '#7fe3ff', transparent: true, opacity: 0, depthWrite: false });
+    const glow = new T.Mesh(G.box, glowMat); glow.scale.set(fr.L + 0.1, 0.22, 0.2);
+    glow.position.set(fr.x1 + Math.cos(fr.a) * fr.L / 2 - Math.sin(fr.a) * 0.08, fr.y1 + Math.sin(fr.a) * fr.L / 2 + Math.cos(fr.a) * 0.08, 0.2); glow.rotation.z = fr.a; g.add(glow);
+    let t = 0;
+    return { object: g, update(dt, ps) { t += dt; const on = ps && ps.active; glowMat.opacity += (((on ? 0.55 + 0.25 * Math.sin(t * 14) : 0.0) - glowMat.opacity) * Math.min(1, dt * 12)); } };
+  },
+
   launcher(T, p) {
     const { G, mat } = K;
     const w = p.w || 1.2, g = new T.Group();
@@ -1808,19 +1869,21 @@ export function createBackground(THREE, course) {
   const T = THREE; initModels(T);
   const NAT = FELT_NATURE, D = 16;                    // D = ゲームのカメラ距離
   const rawTheme = course.theme || 'forest';          // 'forest'（森）| 'sea'（海）| 'mountain'（高山）。裏ステージ：'forest_night' | 'sea_storm' | 'mountain_night'
-  const [theme, mood] = rawTheme.split('_');         // mood: 'night'（夜）| 'storm'（嵐）| undefined
+  const [theme, mood0] = rawTheme.split('_');
+  const mood = theme === 'desert' && mood0 === 'storm' ? 'sand' : mood0;   // 砂漠の嵐は砂色の霞（海の嵐とは別）         // mood: 'night'（夜）| 'storm'（嵐）| undefined
   const MOOD = {
     night: { top: '#0b1634', bot: '#2c3e72', sky: '#1a2a58', sun: '#f2eed0', sunY: 0.1, cloud: '#46557f' },
     storm: { top: '#27323b', bot: '#566872', sky: '#3b4953', sun: '#8d9aa2', sunY: 0.1, cloud: '#5d6a73' },
     dark: { top: '#0e0807', bot: '#2a1a12', sky: '#1a100c', sun: '#ff6a2a', sunY: 0.12, cloud: '#3a2a24' },
+    sand: { top: '#6f3d22', bot: '#c07c44', sky: '#94582e', sun: '#ffb468', sunY: 0.06, cloud: '#b07040' },
   }[mood] || null;
   // 色の全体調整（夜は暗い青紫へ、嵐は灰色へ）＋遠いほど霧に溶ける（夜の森は霧）
   const tintOf = !MOOD ? null : (() => {
-    const fogC = new T.Color(mood === 'night' ? '#3a4d80' : mood === 'dark' ? '#2a1a14' : '#6d7d86'), mul = mood === 'night' ? [0.42, 0.5, 0.78] : mood === 'dark' ? [0.5, 0.38, 0.34] : [0.62, 0.66, 0.7];
+    const fogC = new T.Color(mood === 'night' ? '#3a4d80' : mood === 'dark' ? '#2a1a14' : mood === 'sand' ? '#b8803f' : '#6d7d86'), mul = mood === 'night' ? [0.42, 0.5, 0.78] : mood === 'dark' ? [0.5, 0.38, 0.34] : mood === 'sand' ? [0.78, 0.6, 0.44] : [0.62, 0.66, 0.7];
     return (c, depth) => {
-      if (mood === 'storm') { const g = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; c.r += (g - c.r) * 0.6; c.g += (g - c.g) * 0.6; c.b += (g - c.b) * 0.6; }
+      if (mood === 'storm' || mood === 'sand') { const g = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; c.r += (g - c.r) * 0.6; c.g += (g - c.g) * 0.6; c.b += (g - c.b) * 0.6; }
       c.r *= mul[0]; c.g *= mul[1]; c.b *= mul[2];
-      const fog = Math.min(1, Math.max(0, -depth / 100)) * (mood === 'night' ? 0.55 : mood === 'dark' ? 0.3 : 0.4);
+      const fog = Math.min(1, Math.max(0, -depth / 100)) * (mood === 'night' ? 0.55 : mood === 'dark' ? 0.3 : mood === 'sand' ? 0.75 : 0.4);
       return c.lerp(fogC, fog);
     };
   })();
@@ -1830,6 +1893,7 @@ export function createBackground(THREE, course) {
     mountain: { top: '#5f95d6', bot: '#b4d0ee', sky: '#86b0e0', sun: '#ffd9a0', sunY: 0.02, cloud: '#f4f1ef' },
     sky: { top: '#4f9cf0', bot: '#bfe0fb', sky: '#8cc2f4', sun: '#ffe08a', sunY: 0.05, cloud: '#ffffff' },
     workshop: { top: '#3a2a22', bot: '#6b4a30', sky: '#4e3626', sun: '#ffcf7a', sunY: 0.12, cloud: '#8a6a54' },
+    desert: { top: '#e08a50', bot: '#ffd9a0', sky: '#f0b27a', sun: '#fff0a8', sunY: 0.03, cloud: '#ffe6c8' },
   }[theme] || null;
   const root = new T.Group(); root.name = 'Background';
   const bb = courseBounds(course), refY = (bb.minY + bb.maxY) / 2;
@@ -1940,6 +2004,7 @@ export function createBackground(THREE, course) {
 
 
   // ================= 海（sea）：夕方寄りの空・水平線・波の層・灯台・帆船・カモメ・砂浜と岩場 =================
+  let sandLayer = null;
   const anims = [];                                        // ゆっくり動く層 { L, amp, sp, ph }
   function waveRidge(depth, frac, amp, gamma, colorHex, o = {}) {
     const L = Layer(depth, { gamma }); const [x0, x1] = xRange(L);
@@ -2295,6 +2360,70 @@ export function createBackground(THREE, course) {
       L.build(); }
   }
 
+  // ================= 砂漠（desert）：夕日・遠い遺跡・岩山・砂丘・オアシスとヤシ・サボテン。desert_storm は砂嵐で霞む =================
+  function buildDesert() {
+    const storm = mood === 'sand';
+    const dune = (depth, frac, amp, gamma, colorHex, o = {}) => {
+      const L = Layer(depth, { gamma }); const [x0, x1] = xRange(L);
+      const base = yAt(L, frac), A = amp * L.view, p1 = R(0, 6), f1 = R(0.5, 0.9) / L.view * 6, f2 = f1 * R(2.0, 2.8);
+      const ridgeY = (x) => base + A * (0.7 * Math.sin(x * f1 + p1) + 0.3 * Math.sin(x * f2 + p1 * 2));
+      const xs = [], ys = [], step = Math.max(0.7, 0.05 * L.view);
+      for (let x = x0; x <= x1; x += step) { xs.push(x); ys.push(ridgeY(x)); }
+      const col = new T.Color(colorHex);
+      L.ridge(xs, ys, base - L.view * 4.2, col);
+      L.dash(xs.map((xx, i) => [xx, ys[i] - 0.05 * L.view]), false, L.stitchColor(col), 0.7, 0.5);
+      L.dash(xs.map((xx, i) => [xx, ys[i] - 0.11 * L.view]), false, col.clone().lerp(new T.Color('#ffffff'), 0.18), 0.5, 1.0);
+      if (o.cacti) for (let x = x0 + R(0, 6); x < x1; x += R(0.4, 0.9) * L.view) {
+        const y = ridgeY(x) - 0.1, h = R(1.6, 2.8) * L.s * 0.8, w = h * 0.12, gc = pick(['#5f8f4a', '#6aa04f', '#4f7f45']);
+        L.rect(x - w, y, w * 2, h, gc); L.circle(x, y + h, w, gc, 8);
+        for (const sd of [-1, 1]) { if (rnd() < 0.7) { const ah = h * R(0.3, 0.5), ay = y + h * R(0.3, 0.55); L.rect(x + sd * w * 2.6 - w * 0.8, ay, w * 1.6, ah, gc); L.rect(x + sd * w * (0.8) - (sd > 0 ? 0 : w * 1.8) , ay, w * 2.6, w * 1.6, gc); L.circle(x + sd * w * 2.6, ay + ah, w * 0.8, gc, 6); } }
+        if (rnd() < 0.5) L.circle(x, y + h + w * 0.9, w * 0.55, '#e57a9a', 6);
+      }
+      L.build(); return { L, ridgeY, x0, x1 };
+    };
+    // 遠い遺跡（ピラミッドと柱）
+    { const L = Layer(-100, { gamma: 0.96 }); const [x0, x1] = xRange(L), base = yAt(L, 0.4), u = L.view / 40, rc = '#d99a68', rd = '#c07e52';
+      for (let x = x0 + R(0, 20); x < x1; x += R(0.9, 1.7) * L.view) {
+        const k = rnd();
+        if (k < 0.4) { const w = R(5, 8) * u, h = w * 0.8; L.tri(x - w, base, x + w, base, x, base + h, rc); L.tri(x, base, x + w, base, x, base + h, rd); L.dash([[x - w * 0.5, base + h * 0.5], [x + w * 0.5, base + h * 0.5]], false, L.stitchColor(new T.Color(rc)), 0.6, 0.5); }
+        else if (k < 0.75) { for (let i = 0; i < 4; i++) { const cx = x + i * 2.2 * u, ch = R(5, 8) * u * (i === 3 ? 0.6 : 1); L.rect(cx - 0.45 * u, base, 0.9 * u, ch, rc); L.rect(cx - 0.65 * u, base + ch, 1.3 * u, 0.4 * u, rd); } L.rect(x - 0.8 * u, base + 8.4 * u, 9 * u, 0.7 * u, rc); }
+        else { const w = 3 * u; L.fan([[x - w, base], [x - w, base + 6 * u], [x - w * 0.5, base + 8 * u], [x + w * 0.5, base + 8 * u], [x + w, base + 6 * u], [x + w, base]], rc); L.circle(x, base + 3 * u, 1.5 * u, '#8a5a3a', 12); L.rect(x - 1.5 * u, base, 3 * u, 3 * u, '#8a5a3a'); }
+      }
+      L.rect(x0, base - L.view * 0.5, x1 - x0, L.view * 0.5, rc);
+      L.build(); }
+    // 岩山（平らな頂上）
+    { const L = Layer(-86, { gamma: 0.9 }); const [x0, x1] = xRange(L), base = yAt(L, 0.3), u = L.view / 40, rk = '#b8683f';
+      for (let x = x0 + R(0, 15); x < x1; x += R(0.7, 1.4) * L.view) { const w = R(5, 9) * u, h = R(6, 12) * u, tw = w * R(0.55, 0.8);
+        L.fan([[x - w, base - 2], [x - tw, base + h], [x + tw * 0.9, base + h], [x + w, base - 2]], rk);
+        L.fan([[x - tw, base + h], [x + tw * 0.9, base + h], [x + tw * 0.9, base + h * 0.88], [x - tw, base + h * 0.9]], '#d89466');
+        L.dash([[x - w * 0.7, base + h * 0.4], [x + w * 0.7, base + h * 0.4]], false, L.stitchColor(new T.Color(rk)), 0.7, 0.6); }
+      L.build(); }
+    dune(-76, 0.26, 0.05, 0.84, '#e4b070');
+    // オアシスとヤシ
+    { const L = Layer(-62, { gamma: 0.72 }); const [x0, x1] = xRange(L), base = yAt(L, 0.2), u = L.view / 40;
+      L.rect(x0, base - L.view * 0.5, x1 - x0, L.view * 0.5, '#dba763');
+      for (let x = x0 + R(0, 20); x < x1; x += R(0.9, 1.8) * L.view) {
+        const pw = R(5, 8) * u; ell(L, x, base, pw, 0.9 * u, '#5ab8c0', 22); ell(L, x, base + 0.15 * u, pw * 0.7, 0.45 * u, '#8fdde0', 18); L.dash([[x - pw * 0.5, base + 0.1 * u], [x + pw * 0.5, base + 0.1 * u]], false, '#e8fafa', 0.5, 0.5);
+        for (let i = 0; i < 2 + ((rnd() * 2) | 0); i++) {
+          const px = x + (i - 0.5) * pw * 0.6 + R(-1, 1) * u, ph = R(6, 9) * u, lean = R(-1, 1) * u;
+          L.fan([[px - 0.3 * u, base], [px - 0.25 * u + lean, base + ph], [px + 0.25 * u + lean, base + ph], [px + 0.3 * u, base]], '#8a5a3a');
+          const tx = px + lean, ty = base + ph;
+          for (let k = 0; k < 6; k++) { const a = Math.PI * (0.05 + 0.9 * k / 5), lx = Math.cos(a) * 3.6 * u, ly = Math.sin(a) * 2.2 * u - 1.0 * u; L.fan([[tx, ty], [tx + lx * 0.5, ty + ly * 0.5 + 0.7 * u], [tx + lx, ty + ly], [tx + lx * 0.5, ty + ly * 0.5 - 0.1 * u]], k % 2 ? '#4f8f45' : '#5fa04f'); }
+          L.circle(tx, ty - 0.1 * u, 0.4 * u, '#7a5a30', 6);
+        }
+      }
+      L.build(); }
+    dune(-46, 0.14, 0.05, 0.62, '#ecbd7c', { cacti: true });
+    dune(-30, 0.07, 0.045, 0.45, '#f2c88a');
+    dune(-14, 0.0, 0.05, 0.28, '#e9b36e');
+    if (storm) {                                                      // 吹き流れる砂（横向きの縫い目）
+      const L = Layer(-8, { gamma: 0, pin: true, tint: false }); const hw = L.halfW * 0.9;
+      sandLayer = L;
+      for (let band = -6; band < 6; band++) for (let k = 0; k < 7; k++) { const x = R(-hw, hw), y = band * 4 + R(0, 4), len = R(1.5, 3.2) * L.s; L.dash([[x, y], [x - len, y - 0.15 * L.s]], false, pick(['#e0a060', '#f0c080', '#c88848']), 3, 0.1); }
+      L.build();
+    }
+  }
+
   if (theme === 'forest' || !TH) {
   // ---- 山（山頂に雪のフェルト）----
   const mountain = (depth, frac, hFrac, colorHex, gamma) => {
@@ -2375,6 +2504,8 @@ export function createBackground(THREE, course) {
     buildSky();
   } else if (theme === 'workshop') {
     buildWorkshop();
+  } else if (theme === 'desert') {
+    buildDesert();
   } else {
     buildMountain();
   }
@@ -2404,6 +2535,7 @@ export function createBackground(THREE, course) {
     for (const L of layers) {
       if (L.pin) L.group.position.set(cx, cy, L.depth);
       if (L === rain) L.group.position.set(cx - ((t * 3) % 1) * 0.5, cy - ((t * 9) % RP), L.depth);
+      if (L === sandLayer) L.group.position.set(cx + Math.sin(t * 1.3) * 3, cy - ((t * 2) % 4) * 0.0, L.depth);
       else {                                 // 背の高いコースで背景が画面から外れないよう、ずれ（1-γ）×高さ差 を画面の±10%に収める
         const dy = cy - refY, lag = (1 - L.gamma) * dy, m = 0.1 * L.view;
         L.group.position.y = dy - Math.max(-m, Math.min(m, lag));
@@ -2429,6 +2561,7 @@ export function createLights(THREE, theme) {
   let hc = mood === 'night' ? '#9fb2e8' : mood === 'storm' ? '#b4c4cc' : '#bfe8e6', gc = mood ? '#2c2a3a' : '#5a3a22', hi = mood === 'night' ? 1.15 : mood === 'storm' ? 1.3 : 1.6;
   let kc = mood === 'night' ? '#d8e0ff' : mood === 'storm' ? '#dfe8ee' : '#ffe0b0', ki = mood === 'night' ? 1.5 : mood === 'storm' ? 1.6 : 2.0;
   if (base === 'sky' && !mood) { hc = '#cfe6ff'; gc = '#8a7a6a'; hi = 1.75; kc = '#fff0d0'; ki = 2.0; }
+  if (base === 'desert') { hc = mood === 'storm' ? '#d8a878' : '#ffe2b8'; gc = '#7a4a2a'; hi = mood === 'storm' ? 1.25 : 1.7; kc = mood === 'storm' ? '#ffb070' : '#ffd8a0'; ki = mood === 'storm' ? 1.5 : 2.0; }
   if (base === 'workshop') { hc = mood === 'dark' ? '#7a5a4a' : '#e8c89a'; gc = '#2a1a12'; hi = mood === 'dark' ? 0.95 : 1.35; kc = mood === 'dark' ? '#ff9a5a' : '#ffd29a'; ki = mood === 'dark' ? 1.2 : 1.8; }
   const hemi = new THREE.HemisphereLight(hc, gc, hi);
   const key = new THREE.DirectionalLight(kc, ki); key.position.set(-6, 10, 12);

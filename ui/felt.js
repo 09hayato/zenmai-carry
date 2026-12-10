@@ -108,11 +108,15 @@ export const FELT_THEMES = {
   mountain: { sky: '#b9c6e6', ground: '#f4f6fb' },
   sky:      { sky: '#a9d4f0', ground: '#f7eed9' },
   workshop: { sky: '#4a3228', ground: '#b0643a' },
+  desert:   { sky: '#f4c58a', ground: '#e8c47a' },
+  desert_storm: { sky: '#8a5a3a', ground: '#a8723c' },
 };
 // theme: 'forest'（既定）| 'sea' | 'mountain'
 export function feltScene({ w = 1280, h = 720, seed = 5, theme = 'forest' } = {}) {
   if (theme === 'sky') return sceneSky(w, h, seed);
   if (theme === 'workshop') return sceneWorkshop(w, h, seed);
+  if (theme === 'desert') return sceneDesert(w, h, seed, false);
+  if (theme === 'desert_storm') return sceneDesert(w, h, seed, true);
   if (theme === 'sea') return sceneSea(w, h, seed);
   if (theme === 'mountain') return sceneMountain(w, h, seed);
   return sceneForest(w, h, seed);
@@ -291,5 +295,52 @@ function sceneWorkshop(w, h, seed) {
   });
   // 床（作業台）
   shape(g, (q, i) => { q.beginPath(); q.rect(-4, R(670) + i, w + 8, h); }, '#6b4428', '#d8b45c', seed + 70, { fiber: 1 });
+  return c;
+}
+
+// 砂漠：夕日、砂丘、遠くの遺跡、岩山、オアシスとヤシ、サボテン。storm=砂嵐で霞む暗いオレンジ
+function sceneDesert(w, h, seed, storm) {
+  const c = mk(w, h), g = c.getContext('2d'), r = rng(seed), R = v => v * h / 720;
+  const skyA = storm ? '#7a4a30' : '#f2b97c', sand = storm ? ['#8a5a34', '#7a4c2c', '#6a4026'] : ['#e8c47a', '#dfae62', '#cf9650'];
+  shape(g, (q) => { q.beginPath(); q.rect(0, 0, w, h); }, skyA, 'rgba(0,0,0,0)', seed + 99, { stitchEdge: false, fiber: 2 });
+  shape(g, (q) => { q.beginPath(); q.rect(0, h * 0.35, w, h); }, storm ? '#a06a3e' : '#f8d9a0', 'rgba(0,0,0,0)', seed + 98, { stitchEdge: false, fiber: 1.5 });
+  // 夕日
+  const sx = w * 0.78, sy = R(210);
+  shape(g, (q, i) => { q.beginPath(); q.arc(sx, sy, R(70) - i, 0, 7); }, storm ? '#c8864a' : '#f2a05a', storm ? '#e8b080' : '#a85a28', seed + 1);
+  shape(g, (q) => { q.beginPath(); q.arc(sx, sy, R(42), 0, 7); }, storm ? '#e0a060' : '#f8dd7a', '#a07814', seed + 2, { stitchEdge: false });
+  // 遠くの遺跡（ピラミッドと柱）
+  const ruin = storm ? '#8a5a3c' : '#c99a62';
+  shape(g, (q) => { q.beginPath(); q.moveTo(w * 0.1, R(430)); q.lineTo(w * 0.22, R(300)); q.lineTo(w * 0.34, R(430)); q.closePath(); }, ruin, '#f3d9a8', seed + 3, { fiber: 0.5 });
+  shape(g, (q) => { q.beginPath(); q.moveTo(w * 0.3, R(430)); q.lineTo(w * 0.36, R(350)); q.lineTo(w * 0.42, R(430)); q.closePath(); }, ruin, '#f3d9a8', seed + 4, { fiber: 0.5 });
+  for (let k = 0; k < 4; k++) { const x = w * (0.5 + k * 0.045), hh = R(60 + (k % 2) * 28); shape(g, (q) => { q.beginPath(); q.rect(x, R(430) - hh, R(18), hh); }, ruin, '#f3d9a8', seed + 6 + k, { fiber: 0.4 }); }
+  shape(g, (q) => { q.beginPath(); q.rect(w * 0.49, R(366), w * 0.19, R(10)); }, ruin, '#f3d9a8', seed + 11, { fiber: 0.4 });
+  // 岩山（台形のメサ）
+  [[w * 0.9, R(300), R(130), R(160)], [w * 0.62, R(350), R(90), R(110)]].forEach(([x, y, ww, hh], i) => shape(g, (q) => { q.beginPath(); q.moveTo(x - ww, y + hh); q.lineTo(x - ww * 0.7, y); q.lineTo(x + ww * 0.7, y); q.lineTo(x + ww, y + hh); q.closePath(); }, storm ? '#6e3f28' : '#b8603a', '#f0b890', seed + 20 + i, { fiber: 0.6 }));
+  // 砂丘
+  [[R(440), sand[0], 18], [R(520), sand[1], 24], [R(610), sand[2], 30]].forEach(([y0, col, amp], k) => {
+    const ph = r() * 6;
+    shape(g, (q, i) => { q.beginPath(); q.moveTo(-10, h + 10); for (let x = -10; x <= w + 10; x += 12) q.lineTo(x, y0 + Math.sin(x / w * Math.PI * 2.4 + ph) * R(amp) + i); q.lineTo(w + 10, h + 10); q.closePath(); }, col, '#fff0c8', seed + 30 + k, { fiber: 1.2 });
+  });
+  // オアシス（泉とヤシ）
+  const ox = w * 0.2, oy = R(585);
+  shape(g, (q) => { q.beginPath(); q.ellipse(ox, oy, R(92), R(20), 0, 0, 7); }, storm ? '#4a6a6a' : '#5bb4c4', '#e8f8f8', seed + 40, { fiber: 0.3 });
+  const palm = (x, y, s, sd, lean) => {
+    g.strokeStyle = '#6b4428'; g.lineWidth = R(9) * s; g.lineCap = 'round'; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + lean * 0.3, y - R(80) * s, x + lean, y - R(150) * s); g.stroke();
+    g.setLineDash([6, 5]); g.strokeStyle = '#e8c890'; g.lineWidth = 1.8; g.beginPath(); g.moveTo(x + 3, y); g.quadraticCurveTo(x + lean * 0.3 + 3, y - R(80) * s, x + lean + 3, y - R(150) * s); g.stroke(); g.setLineDash([]);
+    const tx = x + lean, ty = y - R(150) * s;
+    for (let k = 0; k < 6; k++) { const a = -Math.PI / 2 + (k - 2.5) * 0.55, L = R(80) * s; shape(g, (q) => { q.beginPath(); q.moveTo(tx, ty); q.quadraticCurveTo(tx + Math.cos(a) * L * 0.6, ty + Math.sin(a) * L * 0.6 - L * 0.3, tx + Math.cos(a) * L, ty + Math.sin(a) * L + L * 0.25); q.quadraticCurveTo(tx + Math.cos(a) * L * 0.5, ty + Math.sin(a) * L * 0.5 + 4, tx, ty); q.closePath(); }, storm ? '#4a6a40' : '#4f9a52', '#cfe8a0', sd + k, { fiber: 0.15 }); }
+  };
+  palm(ox - R(40), oy, 1, seed + 50, R(-30)); palm(ox + R(46), oy + R(4), 0.8, seed + 60, R(36));
+  // サボテン
+  const cactus = (x, y, s, sd) => {
+    const col = storm ? '#4a6a48' : '#5a9a58';
+    shape(g, (q) => { q.beginPath(); q.roundRect(x - R(12) * s, y - R(100) * s, R(24) * s, R(100) * s, R(12) * s); }, col, '#d8f0b0', sd, { fiber: 0.2 });
+    shape(g, (q) => { q.beginPath(); q.roundRect(x - R(40) * s, y - R(70) * s, R(18) * s, R(44) * s, R(9) * s); }, col, '#d8f0b0', sd + 1, { fiber: 0.2 });
+    shape(g, (q) => { q.beginPath(); q.roundRect(x + R(22) * s, y - R(80) * s, R(18) * s, R(40) * s, R(9) * s); }, col, '#d8f0b0', sd + 2, { fiber: 0.2 });
+  };
+  cactus(w * 0.5, R(640), 1, seed + 70); cactus(w * 0.88, R(660), 1.3, seed + 74); cactus(w * 0.05, R(650), 0.8, seed + 78);
+  // 雲 / 砂ぼこり
+  if (storm) { g.fillStyle = 'rgba(200,140,80,.28)'; for (let k = 0; k < 5; k++) g.fillRect(0, R(120 + k * 120), w, R(70)); g.strokeStyle = 'rgba(255,220,170,.5)'; g.lineWidth = 3; g.lineCap = 'round'; g.setLineDash([22, 14]); for (let k = 0; k < 9; k++) { const y = R(100 + r() * 540); g.beginPath(); g.moveTo(r() * w * 0.6, y); g.quadraticCurveTo(w * 0.5, y - R(20), w * (0.7 + r() * 0.3), y + R(10)); g.stroke(); } g.setLineDash([]); }
+  else { cloudAt(g, w * 0.3, R(110), 0.9, R, seed + 80, '#fff4e0'); cloudAt(g, w * 0.6, R(70), 0.7, R, seed + 83, '#fff4e0'); }
   return c;
 }

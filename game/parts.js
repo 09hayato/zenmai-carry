@@ -1,5 +1,5 @@
 // 仕掛けの実行時データ（当たり判定・危険物・動き・partState）
-import { stepAngular } from './physics.js?v=20261211b';
+import { stepAngular } from './physics.js?v=20261211c';
 
 const TAU = Math.PI * 2;
 const seg = (ax, ay, bx, by, owner, extra = {}) => ({ kind: 'seg', ax, ay, bx, by, r: 0, owner, ...extra });
@@ -9,7 +9,13 @@ const SLAB_T = 0.3;
 function slab(x1, y1, x2, y2, owner, extra = {}) {
   const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
   const ox = dy / L * SLAB_T / 2, oy = -dx / L * SLAB_T / 2;   // 右手側（下側）へ
-  const col = seg(x1 + ox, y1 + oy, x2 + ox, y2 + oy, owner, { r: SLAB_T / 2, ...extra });
+  // 急な足場（壁）の上端は、丸い端が面の端より r だけ上に出て床の角に段（こぶ）を作るので、上端を r*|uy| だけ縮めて面の端に合わせる
+  const r = SLAB_T / 2, ux = dx / L, uy = dy / L;
+  let sx1 = x1, sy1 = y1, sx2 = x2, sy2 = y2;
+  if (!extra.noTrim && Math.abs(uy) > 0.8) {
+    if (uy > 0) { sx2 -= ux * r * uy; sy2 -= uy * r * uy; } else { sx1 += ux * r * -uy; sy1 += uy * r * -uy; }
+  }
+  const col = seg(sx1 + ox, sy1 + oy, sx2 + ox, sy2 + oy, owner, { r, ...extra });
   col.ox = ox; col.oy = oy;
   return col;
 }
@@ -17,7 +23,26 @@ function slab(x1, y1, x2, y2, owner, extra = {}) {
 // key を使う仕掛け：台車が近い（x±14m, y±8m）ときだけ A/B の押下を受け付ける（遠くの仕掛けが連動しないように）
 const SIG = {};   // plate→door の信号（ctx.sig が無い場合の共有）
 const KEY_NX = 14, KEY_NY = 8;
+let comboAt = -1;   // 直近で ablift/magnet の近くにいた時刻（両押し中は単独の A/B 仕掛けを止める）
+function comboHeld(rt, part, ctx) {
+  const on = ctx.a && ctx.b;
+  const near = nearPart(rt, part, ctx);
+  rt.comboNear = near;
+  if (near) comboAt = ctx.time;
+  return on && near;
+}
+function nearPart(rt, part, ctx) {
+  if (!ctx.cart || typeof ctx.cart.x !== 'number') return true;
+  let b = rt.bb;
+  if (!b) {
+    const xs = [part.x, part.x1, part.x2].filter(v => v != null), ys = [part.y, part.y1, part.y2].filter(v => v != null);
+    b = { x0: Math.min(...xs) - 3, x1: Math.max(...xs) + 3, y0: Math.min(...ys) - 3, y1: Math.max(...ys) + 3 };
+  }
+  const cx = ctx.cart.x, cy = ctx.cart.y;
+  return cx >= b.x0 - KEY_NX && cx <= b.x1 + KEY_NX && cy >= b.y0 - KEY_NY && cy <= b.y1 + KEY_NY;
+}
 function keyHeld(rt, part, ctx, def) {
+  if (ctx.a && ctx.b) { const d = ctx.time - comboAt; if (d >= 0 && d < 0.05) return false; }
   const on = (part.key || def) === 'B' ? ctx.b : ctx.a;
   if (!on) return false;
   if (!ctx.cart || typeof ctx.cart.x !== 'number') return true;
@@ -168,6 +193,40 @@ export function createRuntime(part) {
         u = nu; st.press = moving ? 1 : 0; place();
       };
       rt.reset = () => { u = 0; dir = 1; lock = false; vel.x = vel.y = 0; st.press = 0; place(); };
+      break;
+    }
+    // ---- v6 の新ギミック（A+B 同時押し）----
+    case 'ablift': {
+      // A と B を両方押している間だけ終点へ、片方でも離すと始点へ戻る。上面の中心が動く
+      const w = part.w || 2.4, speed = part.speed || 1.2;
+      const L = Math.hypot(part.x2 - part.x1, part.y2 - part.y1) || 1;
+      let u = 0; const vel = { x: 0, y: 0 };
+      const col = slab(0, 0, 1, 0, rt, { grip: 0.25 });
+      rt.colliders.push(col); rt.velAt = () => vel;
+      const place = () => {
+        const px = part.x1 + (part.x2 - part.x1) * u, py = part.y1 + (part.y2 - part.y1) * u;
+        col.ax = px - w / 2; col.bx = px + w / 2; col.ay = col.by = py + col.oy;
+        st.offset.x = px - part.x1; st.offset.y = py - part.y1; st.u = u;
+      };
+      place();
+      rt.update = (dt, ctx) => {
+        const held = comboHeld(rt, part, ctx);
+        const nu = Math.max(0, Math.min(1, u + (held ? 1 : -1) * speed * dt / L));
+        const moving = nu !== u, du = (nu - u) / dt;
+        vel.x = (part.x2 - part.x1) * du; vel.y = (part.y2 - part.y1) * du;
+        if (moving && !rt.humming) { rt.humming = true; ctx.sfx.play('lift'); }
+        if (!moving) rt.humming = false;
+        u = nu; st.press = held && moving ? 1 : 0; place();
+      };
+      rt.reset = () => { u = 0; vel.x = vel.y = 0; st.press = 0; place(); };
+      break;
+    }
+    case 'magnet': {
+      // 磁石レール：見た目の違う足場。A+B 両押しの間は触れている車輪が吸い付く（物理は stepCart の world.mag）
+      const col = slab(part.x1, part.y1, part.x2, part.y2, rt, { magnet: true, noTrim: false });
+      rt.colliders.push(col);
+      rt.update = (dt, ctx) => { st.active = comboHeld(rt, part, ctx); st.t += dt; };
+      rt.reset = () => { st.active = false; };
       break;
     }
     // ---- v5 の新ギミック ----

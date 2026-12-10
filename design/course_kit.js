@@ -66,3 +66,9 @@ export const plate = (x, y, id, w = 1.6) => ({ type: 'plate', x, y, w, id });
 export const door = (x, y, id, h = 3, w = 0.5) => ({ type: 'door', x, y, h, w, id });
 // flipbelt：period 秒ごとに向きが反転するベルト（反転の0.5秒前に予告）
 export const flipbelt = (x1, y1, x2, y2, speed = 1.8, period = 4, phase = 0) => ({ type: 'flipbelt', x1, y1, x2, y2, speed, period, phase });
+
+// ---- v6 AB同時押し（書式は spec.md 14.4/14.5）----
+// ablift：A と B を両方押している間だけ (x1,y1)→(x2,y2) へ（speed m/s）。片方でも離すと始点へ戻る
+export const ablift = (x1, y1, x2, y2, w = 2.4, speed = 1.2) => ({ type: 'ablift', x1, y1, x2, y2, w, speed });
+// magnet：A+B を両方押している間、車輪が吸いつく足場。girder と同じ線分（上面、厚みは進行方向の右手側）
+export const magnet = (x1, y1, x2, y2) => ({ type: 'magnet', x1, y1, x2, y2 });

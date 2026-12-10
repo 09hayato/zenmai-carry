@@ -2,7 +2,7 @@
 // モジュールは「左から来た床の続き」から始まるローカル座標（始点 (0,0)）の仕掛けのまとまりで、
 // 終点は (len, dy)（次のモジュールの始点の床がここに続く）。どれも自動操縦で通過確認ずみ（tools/sim/scripts_w2.mjs に bot）。
 // 並べ方：buildCourse(id, name, [['springUp', {h:3.1}], ['shuttleHop'], ...], { sign:'…', par:{…} })
-import { G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry } from './course_kit.js?v=20261210g';
+import { arc, G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry, ablift, magnet } from './course_kit.js?v=20261211c';
 
 const fl = (x1, y1, x2, y2, n = 0) => [G(x1, y1, x2, y2), ...(n ? bolts(x1, y1, x2, y2, n) : [])];
 
@@ -195,6 +195,28 @@ export const MODS = {
     return { len: e + 9, dy: 0,
       parts: [G(0, 0, 5.2, 0), ferry(6.2, 0, 6.2 + span, 0, 2.4, 1.0, 1.0), crumble(e, 0, e + 1.2, 0), crumble(e + 1.2, 0, e + 2.4, 0), crumble(e + 2.4, 0, e + 3.6, 0), crumble(e + 3.6, 0, e + 4.8, 0),
         G(e + 4.8, 0, e + 9, 0), bolt(6.2 + span / 2, 1.4), ...bolts(e + 1, 0, e + 4, 0, 2), bolt(e + 6.5, 0)] };
+  },
+
+  // ===== v6 砂漠（c51〜c60）：A+B を同時に押すギミック =====
+  // ABリフトで谷をわたる（A と B を両方押している間だけ進む。片方を離すと始点へ戻る）
+  abHop: ({ span = 6 } = {}) => ({
+    len: 7.2 + span + 1.2 + 8, dy: 0,
+    parts: [G(0, 0, 6.2, 0), ablift(7.2, 0, 7.2 + span, 0, 2.4, 1.2), G(7.2 + span + 1.2, 0, 7.2 + span + 9.2, 0),
+      bolt(7.2 + span / 2, 1.4), ...bolts(7.2 + span + 3, 0, 7.2 + span + 8, 0, 3), ...bolts(1, 0, 5, 0, 2)],
+  }),
+  // 斜めに上がる ABリフト
+  abDiag: ({ span = 6, rise = 3 } = {}) => ({
+    len: 7 + span + 1.2 + 8, dy: rise,
+    parts: [G(0, 0, 6.4, 0), ablift(7, 0, 7 + span, rise, 2.4, 1.2), G(7 + span + 1.2, rise, 7 + span + 9.2, rise),
+      bolt(7 + span / 2, rise / 2 + 1.4), ...bolts(7 + span + 3, rise, 7 + span + 8, rise, 3), ...bolts(0.5, 0, 5, 0, 2)],
+  }),
+
+  // 磁石レールで壁をのぼる（A+B を押している間だけ吸いつく）。床 → 内側の円弧 → 壁 → 外側の円弧 → 上の床
+  magnetWall: ({ H = 2 } = {}) => {
+    const mg = (segs) => segs.map((g) => magnet(g.x1, g.y1, g.x2, g.y2));
+    return { len: 17, dy: 6 + H,
+      parts: [G(0, 0, 4, 0), ...mg(arc(4, 3, 3, -90, 0, 10)), magnet(7, 3, 7, 3 + H), ...mg(arc(10, 3 + H, 3, 180, 90, -10)), G(10, 6 + H, 17, 6 + H),
+        bolt(2, 0.9), bolt(5.2, 1.0), bolt(6.2, 2.2), bolt(7.9, 3 + H / 2 + 0.2), bolt(9.0, 4 + H + 0.8), ...bolts(11.5, 6 + H, 16, 6 + H, 2)] };
   },
 };
 

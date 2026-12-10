@@ -681,3 +681,15 @@
 .zc-card.ura[data-w="5"] { border-color: #2a0f0a; background: #4a1c14; box-shadow: inset 0 0 0 3px #e8836a, 0 0 0 3px #8a3a28, 0 7px 0 rgba(30,8,4,.6), 0 0 22px rgba(255,110,80,.45); }
 .zc-card.ura[data-w="5"] .body { background-color: #5a2418; }
 .zc-card.ura[data-w="5"]::after { border-color: #f0b8a0; }
+
+/* v6：ワールド6（砂漠）の裏ステージ／AB同時押し表示 */
+.zc-card.ura[data-w="6"] { border-color: #3a1a08; background: #5a2e14; box-shadow: inset 0 0 0 3px #f0a860, 0 0 0 3px #9a5a28, 0 7px 0 rgba(40,18,6,.6), 0 0 22px rgba(255,150,70,.45); }
+.zc-card.ura[data-w="6"] .body { background-color: #6a3a1a; }
+.zc-card.ura[data-w="6"]::after { border-color: #f6d0a0; }
+.zc-combo { position: absolute; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translate(-50%, 12px); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; text-align: center; padding: 6px 16px 7px; border-radius: 16px; border: 3px solid var(--zc-brown); background: #f2c443; color: var(--zc-brown); font-weight: 900; box-shadow: 0 4px 0 rgba(30,15,6,.5); }
+.zc-combo.on { opacity: 1; transform: translate(-50%, 0); animation: zc-combo-pulse 1s ease-in-out infinite; }
+.zc-combo b { display: block; font-size: 24px; letter-spacing: .08em; line-height: 1.1; }
+.zc-combo span { display: block; font-size: 11px; }
+.zc-tbtn.combo { opacity: 1; filter: brightness(1.25) saturate(1.2); box-shadow: 0 0 0 5px rgba(255,235,120,.85), 0 0 22px 6px rgba(255,220,90,.7), 0 6px 0 rgba(30,15,6,.55); animation: zc-combo-pulse 1s ease-in-out infinite; }
+@keyframes zc-combo-pulse { 50% { filter: brightness(1.45) saturate(1.3); } }
+.zc-short .zc-combo { padding: 3px 12px 4px; } .zc-short .zc-combo b { font-size: 18px; } .zc-short .zc-combo span { display: none; }

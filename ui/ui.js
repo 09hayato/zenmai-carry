@@ -22,6 +22,7 @@ const WORLDS = {
   3: { name: '高山', theme: 'mountain', col: '#5568a0' },
   4: { name: '空', theme: 'sky', col: '#5aa8d8' },
   5: { name: '工房', theme: 'workshop', col: '#b0643a' },
+  6: { name: '砂漠', theme: 'desert', col: '#d29a4a' },
 };
 
 const SAVE_KEY = 'zenmai.v1.settings';
@@ -170,7 +171,7 @@ export function initUI(root, handlers = {}, opts = {}) {
   }
   let curWorld = null;
   const worldOf = c => c.world ?? 1;
-  const isSpecial = (c, i) => !c.ura && c.special === true || /^c(10|20|30|40|50)$/.test(c.id) || (c.special == null && (i + 1) % 10 === 0 && courses.length >= 10);
+  const isSpecial = (c, i) => !c.ura && c.special === true || /^c(10|20|30|40|50|60)$/.test(c.id) || (c.special == null && (i + 1) % 10 === 0 && courses.length >= 10);
   const worldNums = () => [...new Set(courses.map(worldOf))].sort((a, b) => a - b);
   const worldUnlocked = w => courses.some(c => worldOf(c) === w && c.unlocked);
   const sceneCache = {};
@@ -541,6 +542,12 @@ export function initUI(root, handlers = {}, opts = {}) {
     if (l.a != null) $('.zc-tbtn.a span').textContent = l.a;
     if (l.b != null) $('.zc-tbtn.b span').textContent = l.b;
   }
+  // AB同時押しの仕掛けの近く：A・Bを両方光らせ「A+B」を出す（ゲームは近づいたら true、離れたら false）
+  function setCombo(on) {
+    on = !!on;
+    el.querySelector('.zc-combo').classList.toggle('on', on);
+    $$('.zc-tbtn').forEach(b => b.classList.toggle('combo', on));
+  }
 
   // ---------- タッチ操作（A/B・スワイプ傾き） ----------
   const pad = $('.zc-pad'), ring = $('.zc-pad .ring'), knob = ring.querySelector('i');
@@ -613,7 +620,7 @@ export function initUI(root, handlers = {}, opts = {}) {
     el, input,
     showScreen,
     get screen() { return current; },
-    setCourses, setHUD, showResult, toast, flash, countdown, setResume, setButtonLabels, setWallet,
+    setCourses, setHUD, showResult, toast, flash, countdown, setResume, setButtonLabels, setCombo, setWallet,
     get rotated() { return rotated; },
     setTouchVisible(v) { touchForced = v == null ? null : !!v; applyTouchClass(); refreshGyroUI(); updatePad(); },
     getSettings: () => ({ ...settings }),
@@ -718,7 +725,7 @@ function courseArt(i) {
 }
 
 function uraArt(world) {
-  const col = { 1: ['#1f3b34', '#2f5a46'], 2: ['#1b2f48', '#2a4a6a'], 3: ['#1b2145', '#34407a'], 4: ['#1b2f5a', '#3a5a9a'], 5: ['#2a1a10', '#4a2a1a'] }[world] || ['#1b2145', '#34407a'];
+  const col = { 1: ['#1f3b34', '#2f5a46'], 2: ['#1b2f48', '#2a4a6a'], 3: ['#1b2145', '#34407a'], 4: ['#1b2f5a', '#3a5a9a'], 5: ['#2a1a10', '#4a2a1a'], 6: ['#5a2e14', '#8a4a20'] }[world] || ['#1b2145', '#34407a'];
   return `<svg viewBox="0 0 150 60" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="ua${world}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col[0]}"/><stop offset="1" stop-color="${col[1]}"/></linearGradient></defs>
     <rect width="150" height="60" fill="url(#ua${world})"/><circle cx="118" cy="16" r="9" fill="#f7eed9"/><circle cx="122" cy="13" r="8" fill="${col[0]}"/>
     <g fill="#f7eed9" opacity=".8"><circle cx="20" cy="12" r="1"/><circle cx="52" cy="22" r="1.2"/><circle cx="84" cy="9" r="1"/><circle cx="104" cy="30" r="1"/><circle cx="34" cy="34" r=".8"/></g>
@@ -746,7 +753,7 @@ function skinSVG(colors) {
     <circle cx="36.5" cy="17" r="1.8" fill="#3f2616"/><circle cx="43.5" cy="17" r="1.8" fill="#3f2616"/><line x1="40" y1="7" x2="40" y2="2" stroke="#3f2616" stroke-width="2"/><circle cx="40" cy="2" r="2" fill="#ffc56b" stroke="#3f2616" stroke-width="1"/></svg>`;
 }
 function miniArt(world, i, special) {
-  const bg = { 1: ['#7fae6a', '#5b8a52'], 2: ['#7fcad6', '#3a8ea4'], 3: ['#9fb0dc', '#5568a0'], 4: ['#bfe0f4', '#f4b996'], 5: ['#6b4428', '#3f2a20'] }[world] || ['#7fae6a', '#5b8a52'];
+  const bg = { 1: ['#7fae6a', '#5b8a52'], 2: ['#7fcad6', '#3a8ea4'], 3: ['#9fb0dc', '#5568a0'], 4: ['#bfe0f4', '#f4b996'], 5: ['#6b4428', '#3f2a20'], 6: ['#f2c27a', '#d29a4a'] }[world] || ['#7fae6a', '#5b8a52'];
   const gid = 'ma' + world + '_' + i;
   const r = ((i * 7919) % 100) / 100; // コースごとに足場の形を少し変える
   const y1 = 38 + r * 14, y2 = 48 - r * 12;
@@ -838,6 +845,7 @@ function TEMPLATE(title, version) {
       <g transform="translate(0 -18)"><g class="needle"><path d="M85,80 L82,26 L85,18 L88,26Z" fill="#c4452f" stroke="#3f2616" stroke-width="1.5"/></g>
       <circle cx="85" cy="80" r="9" fill="#c9a04a" stroke="#3f2616" stroke-width="2.5"/></g>
     </svg>
+    <div class="zc-combo" aria-hidden="true"><b>A+B</b><span>同時に押しながら傾ける</span></div>
     <div class="zc-touch">
       <div class="zc-pad"><div class="ring"><i></i></div>
         <div class="hint l">◀ 左に傾く</div><div class="hint c">長押し・左右にスワイプ</div><div class="hint r">右に傾く ▶</div></div>
@@ -886,6 +894,7 @@ function TEMPLATE(title, version) {
             <tr><td>${k('←')}${k('→')} ${k('A')}${k('D')}</td><td>世界を傾ける（離すと戻る）</td></tr>
             <tr><td>${k('Z')}${k('J')}${k('↑')}</td><td>仕掛けA：リフトを上げる・門を開ける</td></tr>
             <tr><td>${k('X')}${k('K')}${k('Space')}</td><td>仕掛けB：バネで跳ね上げる</td></tr>
+            <tr><td>${k('Z')}+${k('X')}</td><td>A+B同時押し：ABリフト・磁石レール</td></tr>
             <tr><td>${k('R')}</td><td>チェックポイントからやり直す</td></tr>
             <tr><td>${k('Esc')}${k('P')}</td><td>ポーズ</td></tr>
           </table>
@@ -894,6 +903,7 @@ function TEMPLATE(title, version) {
             <tr><td>本体を左右に傾ける</td><td>世界が傾く（タイトルでセンサーをオン）</td></tr>
             <tr><td>画面下を長押し・スワイプ</td><td>センサーが無い時の傾き</td></tr>
             <tr><td>左下 A／右下 B</td><td>仕掛けを動かす（傾けながら押せる）</td></tr>
+            <tr><td>A と B を同時に</td><td>両方光る仕掛けは2本指で押しながら傾ける</td></tr>
             <tr><td>右上の丸ボタン</td><td>ポーズ・傾きの基準リセット</td></tr>
           </table>
         </div>

@@ -115,6 +115,38 @@ export function stepCart(b, world, dt) {
   b.vx += (world.gx + (world.ax || 0)) * dt;
   b.vy += (world.gy + (world.ay || 0)) * dt;
   b.w *= Math.exp(-0.4 * dt);
+  // 磁石レール（A+B 同時押し中）：触れている車輪をレールに吸い付け、重力を打ち消し、傾きでレールに沿って走らせる
+  if (world.mag && world.mag.cols.length) {
+    let nx = 0, ny = 0, cnt = 0, dxs = 0, dys = 0, bx = 0, by = 0, bc = 0, tx2 = 0, ty2 = 0, tc = 0;
+    for (const c of b.circles) {
+      if (!c.wheel) continue;
+      const p = circleWorld(b, c);
+      for (const col of world.mag.cols) {
+        if (!colAABBHit(col, p.x, p.y, c.r + 0.45)) continue;
+        const k = contactPoint(col, p.x, p.y, c.r + 0.45);
+        if (k) {
+          let ux = -k.ny, uy = k.nx;
+          if (ux < 0) { ux = -ux; uy = -uy; }
+          if (Math.abs(ux) < 0.3 && uy < 0) { ux = -ux; uy = -uy; }
+          dxs += ux; dys += uy;
+          nx += k.nx; ny += k.ny; cnt++; if (c.top) { tx2 += k.nx; ty2 += k.ny; tc++; } else { bx += k.nx; by += k.ny; bc++; } break;
+        }
+      }
+    }
+    if (cnt) {
+      const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;     // レール面から車輪へ向かう法線
+      const tx = dxs / cnt, ty = dys / cnt;
+      const D = 7, P = 6, tilt = world.mag.tilt || 0;
+      b.vx += (-(world.gx + (world.ax || 0)) - nx * P + tx * D * tilt) * dt;
+      b.vy += (-(world.gy + (world.ay || 0)) - ny * P + ty * D * tilt) * dt;
+      b.magnet = true;
+      // 車輪の側をレール面に向ける（壁・天井の角を曲がれるように）。下の車輪が触れていれば上向きをレール法線へ、上の車輪だけなら下向きを法線へ
+      const gx2 = bc ? bx : -tx2, gy2 = bc ? by : -ty2;
+      const target = Math.atan2(-gx2, gy2);
+      let d = b.a - target; d = Math.atan2(Math.sin(d), Math.cos(d));
+      b.w += (-30 * Math.sin(d) - 7 * b.w) * dt;
+    } else b.magnet = false;
+  } else b.magnet = false;
 
   // 2) 接触の検出
   const contacts = [];

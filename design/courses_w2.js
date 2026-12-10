@@ -1,6 +1,6 @@
 // design/courses_w2.js — ワールド2「海」c11〜c20。modules.js の部品を並べて作る（各部品は tools/sim で単体通過確認ずみ）
 // c11 からシャトル、c15 からブイと海流。c20 は世界2の腕試し（v4 で通常コースの約2倍＝約4分に短縮）。
-import { buildCourse } from './modules.js?v=20261210g';
+import { buildCourse } from './modules.js?v=20261211c';
 
 const S = (id, name, seq, o) => buildCourse(id, name, seq, { theme: 'sea', world: 2, ...o });
 

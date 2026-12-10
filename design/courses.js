@@ -30,12 +30,12 @@
 //   ・ボルトは床の上 0.9（台車の中心の高さ付近）に置く
 //   数値（speed・power・fan の力）は物理の初期値。ゲーム本体の実測で調整してよい（変えたら企画に報告）
 
-import { COURSES_W2 } from './courses_w2.js?v=20261210g';
-import { makeUra } from './courses_ura.js?v=20261210i';
-import { COURSES_U3 } from './courses_u3.js?v=20261210i';
-import { COURSES_W3 } from './courses_w3.js?v=20261210g';
-import { COURSES_W4 } from './courses_w4.js?v=20261210i';
-import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, arc, cb, shuttle, buoy, current, ice, gust, turntable } from './course_kit.js?v=20261210g';
+import { COURSES_W2 } from './courses_w2.js?v=20261211c';
+import { makeUra } from './courses_ura.js?v=20261211c';
+import { COURSES_U3 } from './courses_u3.js?v=20261211c';
+import { COURSES_W3 } from './courses_w3.js?v=20261211c';
+import { COURSES_W4 } from './courses_w4.js?v=20261211c';
+import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, arc, cb, shuttle, buoy, current, ice, gust, turntable } from './course_kit.js?v=20261211c';
 
 // =====================================================================
 // コース1「はじめの歯車室」：傾き・リフト(A)・バネ(B)だけ。約1.5分
@@ -516,10 +516,14 @@ const W1 = [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10].map((c) => ({ world: 1, the
 // ワールド2（海 c11〜c20）は courses_w2.js、ワールド3（高山 c21〜c30）は courses_w3.js
 // ワールド5（工房 c41〜c50）は高山担当の courses_w5.js。まだ無いときは空配列で動く
 let COURSES_W5 = [];
-try { ({ COURSES_W5 } = await import('./courses_w5.js?v=20261210i')); } catch (e) { COURSES_W5 = []; }
-export const COURSES = [...W1, ...COURSES_W2, ...COURSES_W3, ...COURSES_W4, ...COURSES_W5];
+try { ({ COURSES_W5 } = await import('./courses_w5.js?v=20261211c')); } catch (e) { COURSES_W5 = []; }
+let COURSES_W6 = [];
+try { ({ COURSES_W6 } = await import('./courses_w6.js?v=20261211c')); } catch (e) { COURSES_W6 = []; }
+export const COURSES = [...W1, ...COURSES_W2, ...COURSES_W3, ...COURSES_W4, ...COURSES_W5, ...COURSES_W6];
 // 裏ステージ u1〜u5：u1 森の夜／u2 嵐の海／u3 高山の夜／u4 星の雲海／u5 工房の停電（高山担当の courses_u5.js、無ければ省く）
 let COURSES_U5 = [];
-try { ({ COURSES_U5 } = await import('./courses_u5.js?v=20261210i')); } catch (e) { COURSES_U5 = []; }
+try { ({ COURSES_U5 } = await import('./courses_u5.js?v=20261211c')); } catch (e) { COURSES_U5 = []; }
 const [_u1, _u2, _u4] = makeUra();
-export const COURSES_URA = [_u1, _u2, ...COURSES_U3, _u4, ...COURSES_U5];
+let COURSES_U6 = [];
+try { ({ COURSES_U6 } = await import('./courses_u6.js?v=20261211c')); } catch (e) { COURSES_U6 = []; }
+export const COURSES_URA = [_u1, _u2, ...COURSES_U3, _u4, ...COURSES_U5, ...COURSES_U6];

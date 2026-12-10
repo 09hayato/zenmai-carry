@@ -1,7 +1,7 @@
 // design/courses_w4.js — ワールド4「空」c31〜c40。modules.js の部品を並べて作る（bot は tools/sim/scripts_w2*.mjs）
 // c31 で雲のトランポリン（bounce）、c34 で自動往復足場（ferry）が初登場。c40 は世界4の腕試し（通常の約2倍）。
 // bounce は B ボタン不要：助走をつけて乗ると自動で跳ねる（bounceUp の h=3.1 / 4.4）。ferry は端に戻ってきて止まったときに乗りうつる。
-import { buildCourse } from './modules.js?v=20261210i';
+import { buildCourse } from './modules.js?v=20261211c';
 
 const S = (id, name, seq, o) => buildCourse(id, name, seq, { theme: 'sky', world: 4, ...o });
 
