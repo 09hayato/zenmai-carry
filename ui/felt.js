@@ -106,9 +106,13 @@ export const FELT_THEMES = {
   forest:   { sky: '#8fc4c8', ground: '#6f9a5a' },
   sea:      { sky: '#a9dde4', ground: '#e8d4a0' },
   mountain: { sky: '#b9c6e6', ground: '#f4f6fb' },
+  sky:      { sky: '#a9d4f0', ground: '#f7eed9' },
+  workshop: { sky: '#4a3228', ground: '#b0643a' },
 };
 // theme: 'forest'（既定）| 'sea' | 'mountain'
 export function feltScene({ w = 1280, h = 720, seed = 5, theme = 'forest' } = {}) {
+  if (theme === 'sky') return sceneSky(w, h, seed);
+  if (theme === 'workshop') return sceneWorkshop(w, h, seed);
   if (theme === 'sea') return sceneSea(w, h, seed);
   if (theme === 'mountain') return sceneMountain(w, h, seed);
   return sceneForest(w, h, seed);
@@ -207,5 +211,85 @@ function sceneForest(w, h, seed) {
     shape(g, (q) => { q.beginPath(); q.arc(x, y, s, 0, 7); }, N.flower[i % 3], 'rgba(0,0,0,0)', seed + 80 + i, { stitchEdge: false, fiber: 0.05 });
     g.fillStyle = '#f2c443'; g.beginPath(); g.arc(x, y, s * 0.35, 0, 7); g.fill();
   }
+  return c;
+}
+
+// 空：夕焼けから青空の帯、虹、浮かぶ島、気球、大きな雲、鳥
+function sceneSky(w, h, seed) {
+  const c = mk(w, h), g = c.getContext('2d'), r = rng(seed), R = v => v * h / 720;
+  shape(g, (q) => { q.beginPath(); q.rect(0, 0, w, h); }, '#9fcdf0', 'rgba(0,0,0,0)', seed + 99, { stitchEdge: false, fiber: 2 });
+  const bands = [['#9fcdf0', 0], ['#cfe3f2', 0.28], ['#f8dcb8', 0.5], ['#f4b996', 0.68]];
+  bands.forEach(([col, p], k) => {
+    const y0 = h * p, amp = R(12), ph = r() * 6;
+    shape(g, (q, i) => { q.beginPath(); q.moveTo(-10, h + 10); for (let x = -10; x <= w + 10; x += 12) q.lineTo(x, y0 + Math.sin(x / w * Math.PI * 3 + ph) * amp + i); q.lineTo(w + 10, h + 10); q.closePath(); }, col, '#fffaf0', seed + k, { stitchEdge: k > 0, fiber: 1.2 });
+  });
+  // 虹（太い帯を弧で）
+  ['#e8836a', '#f2c443', '#8fc88a', '#6fa8d8', '#a98fd0'].forEach((col, k) => {
+    shape(g, (q, i) => { q.beginPath(); q.arc(w * 0.72, R(560), R(300 - k * 22) - 0 - i * 0, Math.PI, 0); q.arc(w * 0.72, R(560), R(280 - k * 22), 0, Math.PI, true); q.closePath(); }, col, 'rgba(0,0,0,0)', seed + 20 + k, { stitchEdge: false, fiber: 0.4 });
+  });
+  // 浮かぶ島
+  const island = (x, y, s, sd) => {
+    shape(g, (q) => { q.beginPath(); q.moveTo(x - s, y); q.lineTo(x + s, y); q.lineTo(x + s * 0.5, y + s * 0.7); q.lineTo(x, y + s * 1.1); q.lineTo(x - s * 0.5, y + s * 0.7); q.closePath(); }, '#8a5a36', '#d8b45c', sd, { fiber: 0.3 });
+    shape(g, (q, i) => { q.beginPath(); q.moveTo(x - s - R(4), y + R(4)); q.quadraticCurveTo(x, y - s * 0.55, x + s + R(4), y + R(4)); q.closePath(); }, '#6fa65a', '#d8e8a8', sd + 1, { fiber: 0.3 });
+    shape(g, (q) => { q.beginPath(); q.arc(x - s * 0.3, y - s * 0.42, s * 0.22, 0, 7); }, '#3d7a48', '#bcd890', sd + 2, { stitchEdge: false, fiber: 0.1 });
+  };
+  island(w * 0.18, R(300), R(80), seed + 40); island(w * 0.46, R(250), R(52), seed + 44); island(w * 0.86, R(330), R(66), seed + 48);
+  // 気球
+  const balloon = (x, y, s, sd) => {
+    ['#e8836a', '#f7eed9', '#e8836a'].forEach((col, k) => shape(g, (q) => { q.beginPath(); q.ellipse(x + (k - 1) * s * 0.34, y, s * (k === 1 ? 0.4 : 0.34), s * 0.9, 0, 0, 7); }, col, '#f7eed9', sd + k, { stitchEdge: k === 1, fiber: 0.15 }));
+    shape(g, (q) => { q.beginPath(); q.rect(x - s * 0.2, y + s * 1.15, s * 0.4, s * 0.3); }, '#8a5a36', '#d8b45c', sd + 9, { stitchEdge: false, fiber: 0.05 });
+    g.strokeStyle = '#3f2616'; g.lineWidth = 2; g.beginPath(); g.moveTo(x - s * 0.3, y + s * 0.8); g.lineTo(x - s * 0.2, y + s * 1.15); g.moveTo(x + s * 0.3, y + s * 0.8); g.lineTo(x + s * 0.2, y + s * 1.15); g.stroke();
+  };
+  balloon(w * 0.3, R(160), R(46), seed + 60); balloon(w * 0.64, R(120), R(34), seed + 66);
+  // 大きな雲（手前）
+  [[w * 0.1, R(610), 2.4], [w * 0.4, R(650), 2.9], [w * 0.7, R(620), 2.5], [w * 0.95, R(660), 2.8], [w * 0.55, R(210), 1.2], [w * 0.05, R(150), 1.1]].forEach(([cx, cy, s], i) => cloudAt(g, cx, cy, s, R, seed + 80 + i));
+  // 鳥
+  g.strokeStyle = '#3f2616'; g.lineWidth = 2.5; g.lineCap = 'round';
+  [[w * 0.5, R(110)], [w * 0.54, R(130)], [w * 0.8, R(80)]].forEach(([x, y]) => { g.beginPath(); g.moveTo(x - 10, y); g.quadraticCurveTo(x - 5, y - 8, x, y); g.quadraticCurveTo(x + 5, y - 8, x + 10, y); g.stroke(); });
+  return c;
+}
+// 歯車の輪郭（台形の歯）
+function gearP(q, cx, cy, ro, ri, n, hole = 0) {
+  q.beginPath();
+  for (let k = 0; k < n; k++) {
+    const a = k / n * Math.PI * 2, d = Math.PI / n;
+    [[ri, a - d * 0.62], [ro, a - d * 0.36], [ro, a + d * 0.36], [ri, a + d * 0.62]].forEach(([rr, t]) => q.lineTo(cx + rr * Math.cos(t), cy + rr * Math.sin(t)));
+  }
+  q.closePath();
+  if (hole) { q.moveTo(cx + hole, cy); q.arc(cx, cy, hole, 0, Math.PI * 2, true); }
+}
+// 工房：暖色の壁、真鍮の大歯車、銅のパイプ、時計の文字盤、吊りランプ、振り子
+function sceneWorkshop(w, h, seed) {
+  const c = mk(w, h), g = c.getContext('2d'), r = rng(seed), R = v => v * h / 720;
+  shape(g, (q) => { q.beginPath(); q.rect(0, 0, w, h); }, '#4a3228', 'rgba(0,0,0,0)', seed, { stitchEdge: false, fiber: 2.5 });
+  // 壁の板（縦の継ぎ目）
+  for (let x = 0; x < w; x += R(120)) { g.strokeStyle = 'rgba(20,10,5,.35)'; g.lineWidth = 3; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.setLineDash([8, 6]); g.strokeStyle = 'rgba(230,200,150,.28)'; g.lineWidth = 2; g.beginPath(); g.moveTo(x + 8, 0); g.lineTo(x + 8, h); g.stroke(); g.setLineDash([]); }
+  // 銅のパイプ
+  const pipe = (x1, y1, x2, y2, wd, sd) => shape(g, (q) => { q.beginPath(); q.rect(Math.min(x1, x2) - wd / 2, Math.min(y1, y2) - wd / 2, Math.abs(x2 - x1) + wd, Math.abs(y2 - y1) + wd); }, '#b0643a', '#f0c8a0', sd, { fiber: 0.5 });
+  pipe(0, R(90), w * 0.55, R(90), R(26), seed + 3); pipe(w * 0.55, R(90), w * 0.55, R(300), R(26), seed + 4); pipe(w * 0.8, R(420), w, R(420), R(22), seed + 5); pipe(w * 0.8, R(420), w * 0.8, h, R(22), seed + 6);
+  // 大歯車
+  [[w * 0.12, R(430), 150, '#c9a04a'], [w * 0.3, R(560), 90, '#b08a3a'], [w * 0.88, R(180), 120, '#d8b45c'], [w * 0.62, R(640), 110, '#c9a04a']].forEach(([cx, cy, rr, col], i) => {
+    const ro = R(rr), ri = ro * 0.86, n = Math.round(rr / 7);
+    shape(g, (q, k) => gearP(q, cx, cy, ro - k, ri - k, n, ro * 0.18), col, '#fff0c0', seed + 10 + i, { fiber: 0.6 });
+    shape(g, (q) => { q.beginPath(); q.arc(cx, cy, ro * 0.42, 0, 7); q.moveTo(cx + ro * 0.2, cy); q.arc(cx, cy, ro * 0.2, 0, 7, true); }, '#9a7a30', '#f0d890', seed + 30 + i, { stitchEdge: false, fiber: 0.3 });
+  });
+  // 時計の文字盤
+  const kx = w * 0.46, ky = R(300), kr = R(110);
+  shape(g, (q, i) => { q.beginPath(); q.arc(kx, ky, kr - i, 0, 7); }, '#efe0bf', '#8a5a36', seed + 50);
+  g.lineCap = 'round';
+  for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; g.strokeStyle = '#3f2616'; g.lineWidth = k % 3 === 0 ? 5 : 2.5; g.beginPath(); g.moveTo(kx + Math.cos(a) * kr * 0.78, ky + Math.sin(a) * kr * 0.78); g.lineTo(kx + Math.cos(a) * kr * 0.9, ky + Math.sin(a) * kr * 0.9); g.stroke(); }
+  g.strokeStyle = '#3f2616'; g.lineWidth = 6; g.beginPath(); g.moveTo(kx, ky); g.lineTo(kx + kr * 0.45, ky - kr * 0.25); g.stroke(); g.lineWidth = 4; g.beginPath(); g.moveTo(kx, ky); g.lineTo(kx - kr * 0.1, ky - kr * 0.65); g.stroke();
+  // 振り子
+  g.strokeStyle = '#3f2616'; g.lineWidth = 3; g.beginPath(); g.moveTo(kx, ky + kr); g.lineTo(kx - R(20), ky + kr + R(190)); g.stroke();
+  shape(g, (q) => { q.beginPath(); q.arc(kx - R(20), ky + kr + R(205), R(26), 0, 7); }, '#d8b45c', '#6b4428', seed + 52);
+  // 吊りランプ（光のにじみつき）
+  [[w * 0.2, R(150)], [w * 0.74, R(190)]].forEach(([x, y], i) => {
+    const gr = g.createRadialGradient(x, y + R(40), 0, x, y + R(40), R(210)); gr.addColorStop(0, 'rgba(255,200,110,.55)'); gr.addColorStop(1, 'rgba(255,200,110,0)'); g.fillStyle = gr; g.fillRect(x - R(220), y - R(170), R(440), R(440));
+    g.strokeStyle = '#2a1a10'; g.lineWidth = 3; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, y); g.stroke();
+    shape(g, (q) => { q.beginPath(); q.moveTo(x - R(36), y + R(30)); q.lineTo(x - R(16), y); q.lineTo(x + R(16), y); q.lineTo(x + R(36), y + R(30)); q.closePath(); }, '#6b4428', '#f3d98e', seed + 60 + i, { fiber: 0.2 });
+    shape(g, (q) => { q.beginPath(); q.arc(x, y + R(32), R(14), 0, 7); }, '#ffc56b', 'rgba(0,0,0,0)', seed + 62 + i, { stitchEdge: false, fiber: 0.05 });
+  });
+  // 床（作業台）
+  shape(g, (q, i) => { q.beginPath(); q.rect(-4, R(670) + i, w + 8, h); }, '#6b4428', '#d8b45c', seed + 70, { fiber: 1 });
   return c;
 }

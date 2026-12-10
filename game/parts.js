@@ -1,5 +1,5 @@
 // 仕掛けの実行時データ（当たり判定・危険物・動き・partState）
-import { stepAngular } from './physics.js?v=20261210l';
+import { stepAngular } from './physics.js?v=20261210m';
 
 const TAU = Math.PI * 2;
 const seg = (ax, ay, bx, by, owner, extra = {}) => ({ kind: 'seg', ax, ay, bx, by, r: 0, owner, ...extra });
@@ -15,6 +15,7 @@ function slab(x1, y1, x2, y2, owner, extra = {}) {
 }
 
 // key を使う仕掛け：台車が近い（x±14m, y±8m）ときだけ A/B の押下を受け付ける（遠くの仕掛けが連動しないように）
+const SIG = {};   // plate→door の信号（ctx.sig が無い場合の共有）
 const KEY_NX = 14, KEY_NY = 8;
 function keyHeld(rt, part, ctx, def) {
   const on = (part.key || def) === 'B' ? ctx.b : ctx.a;
@@ -167,6 +168,149 @@ export function createRuntime(part) {
         u = nu; st.press = moving ? 1 : 0; place();
       };
       rt.reset = () => { u = 0; dir = 1; lock = false; vel.x = vel.y = 0; st.press = 0; place(); };
+      break;
+    }
+    // ---- v5 の新ギミック ----
+    case 'bounce': {
+      // 雲のトランポリン：車輪が乗ると自動で跳ね上げる（クールダウン0.5秒）。(x,y)=上面の中心
+      const w = Math.max(2.2, part.w || 2.6), power = part.power || 12, RISE = 0.4;
+      let phase = 'idle', off = 0, cd = 0, hold = 0; const vel = { x: 0, y: 0 };
+      const col = seg(part.x - w / 2, part.y, part.x + w / 2, part.y, rt, { noBreak: true });
+      rt.colliders.push(col); rt.velAt = () => vel;
+      rt.touch = (ctx) => { rt.touched = ctx.time; };
+      rt.update = (dt, ctx) => {
+        cd -= dt;
+        const touching = rt.touched != null && ctx.time - rt.touched < 0.05;
+        if (touching && cd <= 0 && phase === 'idle') { phase = 'kick'; cd = 0.5; ctx.sfx.play('spring'); }
+        const prev = off;
+        if (phase === 'kick') { off += power * dt; if (off >= RISE) { off = RISE; phase = 'hold'; hold = 0.12; } }
+        else if (phase === 'hold') { hold -= dt; if (hold <= 0) phase = 'back'; }
+        else if (phase === 'back') { off -= 1.6 * dt; if (off <= 0) { off = 0; phase = 'idle'; } }
+        vel.y = (off - prev) / dt;
+        st.offset.y = off; st.press = off / RISE;
+        col.ay = col.by = part.y + off;
+      };
+      rt.reset = () => { phase = 'idle'; off = 0; cd = 0; rt.touched = null; vel.y = 0; st.offset.y = 0; st.press = 0; col.ay = col.by = part.y; };
+      break;
+    }
+    case 'ferry': {
+      // 自動往復足場：時刻の関数なので画面外に出ても位相が狂わない。端で pause 秒停止
+      const w = part.w || 2.4, speed = part.speed || 1.0, pause = part.pause ?? 1.0;
+      const L = Math.hypot(part.x2 - part.x1, part.y2 - part.y1) || 1;
+      const T = L / speed, cyc = 2 * (T + pause); const vel = { x: 0, y: 0 };
+      const col = slab(0, 0, 1, 0, rt, { grip: 0.25 });
+      rt.colliders.push(col); rt.velAt = () => vel;
+      const uAt = (time) => {
+        const tc = (((time + (part.phase || 0) * cyc) % cyc) + cyc) % cyc;
+        if (tc < T) return { u: tc / T, d: 1 };
+        if (tc < T + pause) return { u: 1, d: 0 };
+        if (tc < 2 * T + pause) return { u: 1 - (tc - T - pause) / T, d: -1 };
+        return { u: 0, d: 0 };
+      };
+      const place = (u) => {
+        const px = part.x1 + (part.x2 - part.x1) * u, py = part.y1 + (part.y2 - part.y1) * u;
+        col.ax = px - w / 2; col.bx = px + w / 2; col.ay = col.by = py + col.oy;
+        st.offset.x = px - part.x1; st.offset.y = py - part.y1; st.u = u;
+      };
+      rt.update = (dt, ctx) => {
+        const { u, d } = uAt(ctx.time);
+        vel.x = (part.x2 - part.x1) * d * speed / L; vel.y = (part.y2 - part.y1) * d * speed / L;
+        st.dir = d; place(u);
+      };
+      rt.reset = () => { vel.x = vel.y = 0; place(uAt(0).u); };
+      place(uAt(0).u);
+      break;
+    }
+    case 'piston': {
+      // 周期プレス。y=上端、len=下りたときの長さ、w=幅。下りる0.6秒前から震え（st.warn）。ext 0=上 1=下
+      const w = part.w || 1.6, len = part.len || 3, period = part.period || 4, duty = part.duty ?? 0.4, WARN = 0.6, DOWN = 0.15, UP = 0.4;
+      const r = w / 2;
+      const h = seg(part.x, 0, part.x, 0, rt, { r });
+      rt.hazards.push(h);
+      const t0 = Math.max(WARN + UP, period * (1 - duty));
+      const calc = (time) => {
+        const tc = (((time + (part.phase || 0) * period) % period) + period) % period;
+        let ext = 0, warn = 0;
+        if (tc < UP && duty > 0) ext = 1 - tc / UP;
+        else if (tc < t0 - WARN) ext = 0;
+        else if (tc < t0) warn = (tc - (t0 - WARN)) / WARN;
+        else if (tc < t0 + DOWN) ext = (tc - t0) / DOWN;
+        else ext = 1;
+        // tc<UP の戻りは前周期から続く（ext=1 から戻る）
+        if (tc >= UP && tc < t0 - WARN) ext = 0;
+        const yb = part.y - ext * len;       // 先端の下端
+        h.ax = part.x; h.bx = part.x; h.ay = yb + r; h.by = yb + r + len;
+        h.off = ext < 0.05;
+        st.ext = ext; st.warn = warn; st.t = time; st.offset.y = -ext * len;
+        return ext;
+      };
+      let wasDown = false;
+      rt.update = (dt, ctx) => {
+        const ext = calc(ctx.time);
+        if (ext > 0.9 && !wasDown && Math.abs(part.x - ctx.cart.x) < 10) ctx.sfx.play('land', 4);
+        wasDown = ext > 0.9;
+      };
+      rt.reset = () => { wasDown = false; calc(0); };
+      calc(0);
+      break;
+    }
+    case 'plate': {
+      // 踏み板：車輪が乗っている間、同じ id の door が開く。(x,y)=上面の中心
+      const w = part.w || 1.6, DIP = 0.12; let dip = 0;
+      const col = seg(part.x - w / 2, part.y, part.x + w / 2, part.y, rt, { noBreak: true });
+      rt.colliders.push(col);
+      rt.touch = (ctx) => { rt.touched = ctx.time; };
+      rt.update = (dt, ctx) => {
+        const cb = ctx.cart;
+        const over = cb && typeof cb.x === 'number' && cb.grounded && Math.abs(cb.x - part.x) < w / 2 && cb.y - part.y > -0.3 && cb.y - part.y < 1.4;
+        const on = over || (rt.touched != null && ctx.time - rt.touched < 0.1);
+        dip = Math.max(0, Math.min(DIP, dip + (on ? 1 : -0.5) * dt));
+        col.ay = col.by = part.y - dip;
+        st.pressed = on; st.press = dip / DIP; st.offset.y = -dip;
+        const sig = ctx.sig || SIG;
+        if (on) { if (!sig[part.id]) ctx.sfx.play('gate'); sig[part.id] = ctx.time; }
+      };
+      rt.reset = () => { dip = 0; rt.touched = null; st.pressed = false; st.press = 0; st.offset.y = 0; col.ay = col.by = part.y; };
+      break;
+    }
+    case 'door': {
+      // 扉：同じ id の plate が最後に踏まれてから HOLD 秒は開いたまま。上にスライド（開閉 約0.6秒）
+      const h = part.h || 3, travel = h + 0.2, SPEED = travel / 0.6, HOLD = 1.2;
+      let off = 0, wasOpen = false; const vel = { x: 0, y: 0 };
+      const col = seg(part.x, part.y, part.x, part.y + h, rt, { r: (part.w || 0.5) / 2 });
+      rt.colliders.push(col); rt.velAt = () => vel;
+      rt.update = (dt, ctx) => {
+        const sig = ctx.sig || SIG;
+        const open = sig[part.id] != null && ctx.time - sig[part.id] < HOLD;
+        const prev = off;
+        off = Math.max(0, Math.min(travel, off + (open ? SPEED : -SPEED) * dt));
+        vel.y = (off - prev) / dt;
+        if (open && !wasOpen) ctx.sfx.play('gate');
+        wasOpen = open;
+        st.offset.y = off; st.open = off / travel;
+        col.ay = part.y + off; col.by = part.y + h + off;
+      };
+      rt.reset = () => { off = 0; wasOpen = false; vel.y = 0; st.offset.y = 0; st.open = 0; col.ay = part.y; col.by = part.y + h; };
+      break;
+    }
+    case 'flipbelt': {
+      // 向きが変わるベルト：period 秒ごとに反転。反転前の0.5秒は止まる（st.warn=1）
+      const L = Math.hypot(part.x2 - part.x1, part.y2 - part.y1) || 1;
+      const tx = (part.x2 - part.x1) / L, ty = (part.y2 - part.y1) / L, sp = part.speed || 2, period = part.period || 6;
+      const v = { x: 0, y: 0 };
+      rt.velAt = () => v;
+      rt.colliders.push(slab(part.x1, part.y1, part.x2, part.y2, rt, { grip: 0.3 }));
+      const calc = (time) => {
+        const tt = time + (part.phase || 0) * period * 2;
+        const k = Math.floor(tt / period), within = tt - k * period;
+        const dir = (k % 2 === 0) ? 1 : -1;
+        const stop = within > period - 0.5;
+        v.x = stop ? 0 : tx * sp * dir; v.y = stop ? 0 : ty * sp * dir;
+        st.dir = dir; st.warn = stop ? 1 : 0; st.t = time;
+      };
+      rt.update = (dt, ctx) => calc(ctx.time);
+      rt.reset = () => calc(0);
+      calc(0);
       break;
     }
     case 'buoy': {

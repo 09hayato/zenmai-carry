@@ -120,10 +120,19 @@ function buildCartMode() {
   };
 }
 
-function buildParts3() {
+function buildParts3(v5) {
   clearWorld();
   const root = new THREE.Group();
-  const P = [
+  const P = v5 ? [
+    { type: 'girder', x1: -4, y1: 0, x2: 44, y2: 0 },
+    { type: 'bounce', x: 2, y: 0.6, w: 2.4 },
+    { type: 'ferry', x1: 6, y1: 0.6, x2: 11, y2: 0.6, w: 2.4 },
+    { type: 'piston', x: 16, y: 4.5, len: 3, w: 1.6, period: 3 },
+    { type: 'plate', x: 20, y: 0, id: 'a' },
+    { type: 'door', x: 23, y: 0, h: 3, id: 'a' },
+    { type: 'plate', x: 26, y: 0, id: 'b' },
+    { type: 'flipbelt', x1: 29, y1: 0, x2: 35, y2: 0, speed: 1.8, period: 4 },
+  ] : [
     { type: 'girder', x1: -4, y1: 0, x2: 40, y2: 0 },
     { type: 'shuttle', x1: 0, y1: 0.6, x2: 6, y2: 0.6, w: 2.4 },
     { type: 'buoy', x: 9, y: 0.6, w: 3 },
@@ -263,7 +272,7 @@ function setMode(m) {
   document.getElementById('courseCtl').classList.toggle('hide', m !== 'course');
   document.getElementById('ab').classList.toggle('hide', m !== 'course');
   document.getElementById('map').classList.toggle('hide', m !== 'course' || !document.getElementById('mapBtn').classList.contains('on'));
-  if (m === 'cart') buildCartMode(); else if (m === 'parts') buildPartsMode(); else if (m === 'parts3') buildParts3(); else buildCourseMode(+sel.value);
+  if (m === 'cart') buildCartMode(); else if (m === 'parts') buildPartsMode(); else if (m === 'parts3') buildParts3(); else if (m === 'parts5') buildParts3(true); else buildCourseMode(+sel.value);
 }
 document.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
 document.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => {

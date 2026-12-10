@@ -2,7 +2,7 @@
 // モジュールは「左から来た床の続き」から始まるローカル座標（始点 (0,0)）の仕掛けのまとまりで、
 // 終点は (len, dy)（次のモジュールの始点の床がここに続く）。どれも自動操縦で通過確認ずみ（tools/sim/scripts_w2.mjs に bot）。
 // 並べ方：buildCourse(id, name, [['springUp', {h:3.1}], ['shuttleHop'], ...], { sign:'…', par:{…} })
-import { G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan } from './course_kit.js?v=20261210g';
+import { G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry } from './course_kit.js?v=20261210g';
 
 const fl = (x1, y1, x2, y2, n = 0) => [G(x1, y1, x2, y2), ...(n ? bolts(x1, y1, x2, y2, n) : [])];
 
@@ -105,9 +105,9 @@ export const MODS = {
   }),
   // ハンマーの下をくぐってバネ板へ
   hspring: ({ h = 3.1, power = h > 3.5 ? 10.6 : 9.7, period = 4.0, amp = 1.35 } = {}) => ({
-    len: 15.2, dy: h,
-    parts: [G(0, 0, 8, 0), hammer(3.8, 4.7, 3, amp, period), spring(8.1, 0, 2.2, power), W(9.2, 0, h), bolt(8.1, 2.0), bolt(8.9, h + 0.6),
-      G(9.2, h, 15.2, h), ...bolts(1, 0, 6, 0, 2), ...bolts(11, h, 14.5, h, 2)],
+    len: 19.2, dy: h,
+    parts: [G(0, 0, 12, 0), hammer(7.8, 4.7, 3, amp, period), spring(12.1, 0, 2.2, power), W(13.2, 0, h), bolt(12.1, 2.0), bolt(12.9, h + 0.6),
+      G(13.2, h, 19.2, h), ...bolts(1, 0, 5, 0, 2), ...bolts(15, h, 18.5, h, 2)],
   }),
   // シーソーから崩れる足場へ
   scrumble: () => ({
@@ -156,6 +156,45 @@ export const MODS = {
     const e = 1.6 + 3.6 * n - 0.3;
     parts.push(current(+((1.6 + e + 0.5) / 2).toFixed(2), 0, +(e - 1.1).toFixed(2), 2.4, fx, 0), G(+e.toFixed(2), -0.3, +(e + 1.2).toFixed(2), 0), G(+(e + 1.2).toFixed(2), 0, +(e + 5).toFixed(2), 0), bolt(+(e + 3).toFixed(2), 0));
     return { len: +(e + 5).toFixed(2), dy: 0, parts };
+  },
+
+  // ===== v5 空（c31〜c40）の部品 =====
+  // 雲のトランポリンで段の上へ（B ボタン不要。助走をつけて乗ると自動で跳ねる）
+  bounceUp: ({ h = 3.1, power = h > 3.5 ? 16.5 : 14.5 } = {}) => ({
+    len: 15.4, dy: h,
+    parts: [G(0, 0, 8, 0), bounce(7.4, 0, 2.4, power), W(8.7, 0, h), bolt(7.4, 2.4), bolt(8.0, h + 0.8), G(8.7, h, 15.4, h), ...bolts(1, 0, 5, 0, 2), ...bolts(10.5, h, 14.5, h, 2)],
+  }),
+  // 雲の階段：跳ねながら上へ（n 個、段差 rise）
+  cloudStairs: ({ n = 3, rise = 3, gap = 5 } = {}) => {
+    const power = +(Math.sqrt(20 * (rise + 1.3)) / 0.63).toFixed(2), parts = [G(0, 0, 4, 0)];   // 雲が与える初速は power の約0.63倍
+    for (let i = 0; i < n; i++) { const x = 5.5 + gap * i, y = rise * i; parts.push(bounce(+x.toFixed(2), +y.toFixed(2), 2.4, power), bolt(+(x + 2.5).toFixed(2), +(y + rise + 1.2).toFixed(2))); }
+    const xe = 5.5 + gap * n, ye = rise * n;
+    parts.push(G(+(xe - 1.0).toFixed(2), ye, +(xe + 6).toFixed(2), ye), ...bolts(xe + 1, ye, xe + 5, ye, 2), ...bolts(0.5, 0, 3.5, 0, 2));
+    return { len: +(xe + 6).toFixed(2), dy: ye, parts };
+  },
+  // 自動で往復する足場で谷をわたる（ボタンなし。端で止まるときに乗りうつる）
+  ferryHop: ({ span = 6 } = {}) => ({
+    len: 6.2 + span + 1.2 + 8, dy: 0,
+    parts: [G(0, 0, 5.2, 0), ferry(6.2, 0, 6.2 + span, 0, 2.4, 1.0, 1.0), G(6.2 + span + 1.2, 0, 6.2 + span + 9.2, 0),
+      bolt(6.2 + span / 2, 1.4), ...bolts(6.2 + span + 3, 0, 6.2 + span + 8, 0, 3), ...bolts(1, 0, 4.5, 0, 2)],
+  }),
+  // 斜めに上がる自動往復足場
+  ferryDiag: ({ span = 6, rise = 2.5 } = {}) => ({
+    len: 7 + span + 1.2 + 8, dy: rise,
+    parts: [G(0, 0, 6.4, 0), ferry(7, 0, 7 + span, rise, 2.4, 1.0, 1.0), G(7 + span + 1.2, rise, 7 + span + 9.2, rise),
+      bolt(7 + span / 2, rise / 2 + 1.4), ...bolts(7 + span + 3, rise, 7 + span + 8, rise, 3), ...bolts(0.5, 0, 5, 0, 2)],
+  }),
+  // ハンマーの下をくぐって雲のトランポリンへ
+  hbounce: ({ h = 3.1, power = h > 3.5 ? 16.5 : 14.5, period = 4.0, amp = 1.35 } = {}) => ({
+    len: 19.4, dy: h,
+    parts: [G(0, 0, 12, 0), hammer(7.4, 4.7, 3, amp, period), bounce(11.4, 0, 2.4, power), W(12.7, 0, h), bolt(11.4, 2.4), bolt(12.0, h + 0.8), G(12.7, h, 19.4, h), ...bolts(1, 0, 5, 0, 2), ...bolts(14.5, h, 18.5, h, 2)],
+  }),
+  // 自動往復の足場を降りたら崩れる足場
+  ferryCrumble: ({ span = 6 } = {}) => {
+    const e = 6.2 + span + 1.2;
+    return { len: e + 9, dy: 0,
+      parts: [G(0, 0, 5.2, 0), ferry(6.2, 0, 6.2 + span, 0, 2.4, 1.0, 1.0), crumble(e, 0, e + 1.2, 0), crumble(e + 1.2, 0, e + 2.4, 0), crumble(e + 2.4, 0, e + 3.6, 0), crumble(e + 3.6, 0, e + 4.8, 0),
+        G(e + 4.8, 0, e + 9, 0), bolt(6.2 + span / 2, 1.4), ...bolts(e + 1, 0, e + 4, 0, 2), bolt(e + 6.5, 0)] };
   },
 };
 

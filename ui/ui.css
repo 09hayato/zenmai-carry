@@ -654,3 +654,24 @@
 .zc-root.zc-short .zc-skin { grid-template-columns: 96px 1fr; padding: 8px; }
 .zc-root.zc-short .zc-skin .pv { width: 96px; height: 74px; }
 .zc-root.zc-short .zc-skin .cost { font-size: 11px; } .zc-root.zc-short .zc-skin .cost b { font-size: 18px; }
+
+/* ワールドタブ5つ：狭いときは横スクロール、低い画面では小さく */
+.zc-tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; justify-content: safe center; padding: 2px 6px 6px; scrollbar-width: none; touch-action: pan-x; }
+.zc-tabs::-webkit-scrollbar { display: none; }
+.zc-tab { flex: none; }
+.zc-root.zc-short .zc-tab { min-height: 48px; padding: 4px 12px 4px 6px; font-size: 14px; gap: 5px; }
+.zc-root.zc-short .zc-tab .wn { width: 30px; height: 30px; font-size: 15px; }
+.zc-root.zc-short .zc-tab .wp { font-size: 10px; }
+.zc-root.zc-narrow .zc-tab .wp { display: none; }
+.zc-tabs { padding: 4px 6px 12px; flex: none; } .zc-cards { position: relative; z-index: 0; }
+.zc-card .lock { bottom: auto; height: 62px; padding-top: 6px; justify-content: center; flex-direction: row; gap: 6px; }
+.zc-root.zc-short .zc-card .lock { height: 44px; }
+.zc-card .lock > svg { width: 30px; height: 30px; }
+.zc-card.locked .art, .zc-card.locked .body { filter: grayscale(1) brightness(.8); }
+
+/* 裏ステージ：ワールドごとの夜の色（4=星空、5=非常灯の赤み） */
+.zc-card.ura[data-w="4"] { border-color: #141a46; background: #1f2a6a; box-shadow: inset 0 0 0 3px #9fb4ff, 0 0 0 3px #3a56b0, 0 7px 0 rgba(10,12,30,.6), 0 0 22px rgba(140,170,255,.5); }
+.zc-card.ura[data-w="4"] .body { background-color: #26357e; }
+.zc-card.ura[data-w="5"] { border-color: #2a0f0a; background: #4a1c14; box-shadow: inset 0 0 0 3px #e8836a, 0 0 0 3px #8a3a28, 0 7px 0 rgba(30,8,4,.6), 0 0 22px rgba(255,110,80,.45); }
+.zc-card.ura[data-w="5"] .body { background-color: #5a2418; }
+.zc-card.ura[data-w="5"]::after { border-color: #f0b8a0; }

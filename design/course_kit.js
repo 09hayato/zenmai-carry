@@ -53,3 +53,16 @@ export const cb = (x1, y1, x2, y2, n) => Array.from({ length: n }, (_, i) => {
   const k = n === 1 ? 0.5 : i / (n - 1);
   return bolt(+(x1 + (x2 - x1) * k).toFixed(2), +(y1 + (y2 - y1) * k - 1.9).toFixed(2));
 });
+
+// ---- v5 新ギミック（書式は spec.md 13.2。物理はゲーム本体）----
+// bounce：雲のトランポリン。(x,y)=上面の中心。乗ると自動で上に跳ねる（w≥2.2、power=上向き初速 m/s）
+export const bounce = (x, y, w = 2.4, power = 11) => ({ type: 'bounce', x, y, w, power });
+// ferry：自動往復の足場。上面の中心が (x1,y1)→(x2,y2) を speed m/s で往復、端で pause 秒止まる
+export const ferry = (x1, y1, x2, y2, w = 2.4, speed = 1.0, pause = 1.0) => ({ type: 'ferry', x1, y1, x2, y2, w, speed, pause });
+// piston：天井から下りるプレス。(x,y)=上端、len=下りる長さ。period 秒ごとに duty の割合だけ下りる（0.6秒前から予告）
+export const piston = (x, y, len, w = 1.6, period = 4, duty = 0.4, phase = 0) => ({ type: 'piston', x, y, len, w, period, duty, phase });
+// plate / door：同じ id の踏み板に台車が乗っている間だけ扉が開く。plate は上面の中心、door は下端の中心（上へスライド）
+export const plate = (x, y, id, w = 1.6) => ({ type: 'plate', x, y, w, id });
+export const door = (x, y, id, h = 3, w = 0.5) => ({ type: 'door', x, y, h, w, id });
+// flipbelt：period 秒ごとに向きが反転するベルト（反転の0.5秒前に予告）
+export const flipbelt = (x1, y1, x2, y2, speed = 1.8, period = 4, phase = 0) => ({ type: 'flipbelt', x1, y1, x2, y2, speed, period, phase });

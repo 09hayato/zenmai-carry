@@ -4,6 +4,7 @@
 //   hbelt=ベルト＋ハンマー / hcrumble=崩れる足場＋ハンマー / hspring=ハンマー越しのバネ / scrumble=シーソー→崩れる足場
 //   liftHammer=リフトの先にハンマー / fanBelt=送風口の先がベルト / shuttleCrumble=シャトル→崩れる足場 / shuttleBuoy=シャトル→浮き台
 //   buoyHammer=浮き台の上にハンマー / currentBuoy=向かい潮の浮き台
+//   u4（空）：bounceUp=雲のトランポリン / hbounce=ハンマー越しの雲 / ferryHop・ferryDiag・ferryCrumble=自動往復足場
 import { buildCourse } from './modules.js?v=20261210i';
 
 export function makeUra() {
@@ -13,5 +14,9 @@ export function makeUra() {
   const u2 = buildCourse('u2', '嵐の航路', [
     ['shuttleCrumble'], ['buoyHammer'], ['hcrumble'], ['currentBuoy'], ['hspring'], ['shuttleBuoy'], ['hbelt'], ['currentBuoy', { n: 4 }], ['liftHammer'], ['hcrumble'], ['shuttleCrumble', { span: 8 }], ['buoyHammer'],
   ], { theme: 'sea_storm', world: 2, goldAt: 5, par: { gold: 150, silver: 230 }, extra: { ura: true, needGold: 5 } });
-  return [u1, u2];
+  // u4：空の裏「星の雲海」（夜の空）。雲のトランポリンと自動往復足場を中心に、ハンマー・崩れる足場・ベルトを重ねた詰め込み
+  const u4 = buildCourse('u4', '星の雲海', [
+    ['bounceUp'], ['ferryHop'], ['hbounce'], ['ferryDiag'], ['hcrumble'], ['bounceUp', { h: 4.4 }], ['ferryCrumble'], ['hbelt'], ['ferryHop', { span: 8 }], ['liftHammer'], ['hbounce'], ['ferryDiag', { span: 8, rise: 3 }],
+  ], { theme: 'sky_night', world: 4, goldAt: 6, par: { gold: 150, silver: 230 }, extra: { ura: true, needGold: 5 } });
+  return [u1, u2, u4];
 }

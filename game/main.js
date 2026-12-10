@@ -1,10 +1,10 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210l';
-import { createRuntime } from './parts.js?v=20261210l';
-import { createInput } from './input.js?v=20261210l';
-import { createSfx } from './sfx.js?v=20261210l';
-import { save } from './save.js?v=20261210l';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261210m';
+import { createRuntime } from './parts.js?v=20261210m';
+import { createInput } from './input.js?v=20261210m';
+import { createSfx } from './sfx.js?v=20261210m';
+import { save } from './save.js?v=20261210m';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -52,6 +52,14 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     if (hemi && N.hemi) { hemi.color.copy(N.hemi.color); hemi.groundColor.copy(N.hemi.groundColor); hemi.intensity = N.hemi.intensity; }
     sun.color.copy(N.key.color); sun.intensity = N.key.intensity;
     if (L.rim && N.rim) { L.rim.color.copy(N.rim.color); L.rim.intensity = N.rim.intensity; }
+    // デザイン側が theme の分岐を持たない場合の保険（既定の色のままなら sky / workshop の色にする）
+    const isDefault = N.hemi && N.hemi.color.getHexString() === 'bfe8e6';
+    const T = { sky: { h: ['#cfe9ff', '#8fb4d8', 1.8], k: ['#fff3d6', 2.1] }, workshop: { h: ['#ffd9a8', '#3a2616', 1.1], k: ['#ffb870', 1.6] }, sky_night: { h: ['#9fb2e8', '#2c2a3a', 1.15], k: ['#d8e0ff', 1.5] }, workshop_dark: { h: ['#c98a5a', '#1f1410', 0.85], k: ['#ff9a50', 1.1], r: ['#ff6a4a', 0.55] } }[theme];
+    if (T && isDefault && hemi) {
+      hemi.color.set(T.h[0]); hemi.groundColor.set(T.h[1]); hemi.intensity = T.h[2];
+      sun.color.set(T.k[0]); sun.intensity = T.k[1];
+      if (T.r && L.rim) { L.rim.color.set(T.r[0]); L.rim.intensity = T.r[1]; }
+    }
   }
   if (models.SCENE_COLORS) {
     const sc = models.SCENE_COLORS;
@@ -257,6 +265,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
     if (!course) return;
     buildCourse(course);
     applyLightTheme(course.theme);
+    G_.sig = {};
     G_.time = 0; G_.simTime = 0; G_.bolts = 0; G_.breaks = 0; G_.goldgear = false; G_.cpIndex = -1;
     G_.respawn = { x: course.spawn.x, y: course.spawn.y };
     G_.signNear.clear();
@@ -426,7 +435,7 @@ export async function startGame({ canvas, ui, models, courses, THREE }) {
   // ---- 1ステップの物理と判定 ----
   function simStep(dt) {
     G_.simTime += dt;
-    const ctx = { a: input.a, b: input.b, time: G_.simTime, sfx, cart: body };
+    const ctx = { a: input.a, b: input.b, time: G_.simTime, sfx, cart: body, sig: G_.sig };
     for (const rt of G_.runtimes) if (rt.active) rt.update(dt, ctx);
     if (G_.state !== 'play') return;
 

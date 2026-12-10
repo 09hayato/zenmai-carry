@@ -2,7 +2,7 @@
 // 左から右（d=+1）／右から左（d=-1）へカーソルを進めながら、足場・仕掛けを置く。
 // 置くと同時に、その区間を自動操縦で通るための手順（plan）も作る（tools/sim/scripts_w3.mjs が使う）。
 // 各セグメントの寸法は courses.js 冒頭のコメントと、c1〜c10 で自動操縦クリア済みの形に合わせてある。
-import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, shuttle, ice, gust, turntable, buoy, current } from './course_kit.js?v=20261210g';
+import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, shuttle, ice, gust, turntable, buoy, current, bounce, ferry, piston, plate, door, flipbelt } from './course_kit.js?v=20261210g';
 
 const f2 = (v) => +v.toFixed(3);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -52,11 +52,14 @@ export class Builder {
     if (o.say) this.say(o.say, o.sayAt ?? 2);
     const xm = this.X(L - 5), v = o.v ?? 3.5;
     const st = function* (e, ob) {
-      if (st.brake && L >= 7) { yield* ob.pass(xm, v); yield* ob.pass(x2, st.brake); } else if (st.brake) yield* ob.pass(x2, st.brake); else yield* ob.pass(x2, v);
+      const xt = st.stop ? f2(x2 - (x2 >= xm ? 1 : -1) * st.stop) : x2;
+      if (st.brake && L >= 7) { yield* ob.pass(xm, v); yield* ob.pass(xt, st.brake); } else if (st.brake) yield* ob.pass(xt, st.brake); else yield* ob.pass(x2, v);
     };
     this.step(st); this.lastFlat = st;
     this.x = x2; return this;
   }
+  // 止まってから動かす区間の前は床（flat）にする（坂や仕掛けの直後は速度が残っていて止まれない）
+  needFlat(L = 5) { if (this.plan[this.plan.length - 1] !== this.lastFlat) this.flat(L, { n: 1 }); return this; }
   // 次の区間が「止まってから動かす」ものなら、手前の床の終わりで速度を落とす（傾きの追従が遅いので止まれない）
   brake(v = 1.6) {
     const top = this.plan[this.plan.length - 1];
@@ -319,6 +322,110 @@ export class Builder {
     });
     this.x = xe; return this;
   }
+  // ---- v5 の新ギミック ----
+  // プレス。n 本を gap ごとに並べる（周期は period、下りる割合 duty。位相は本ごとにずらす）。足場の高さ＋2.7 が先端の下端（上げたとき）
+  pistonRun(n = 1, o = {}) {
+    this.needFlat();
+    this.brake();
+    const d = this.d, y = this.y, period = o.period ?? 4.5, duty = o.duty ?? 0.3, len = o.len ?? 2.4, w = o.w ?? 1.6, gap = o.gap ?? 8;
+    const first = 6.5, xs = [];
+    for (let i = 0; i < n; i++) xs.push(first + i * gap);
+    const xe = this.X(first + (n - 1) * gap + 4.5);
+    this.floor(this.x, y, xe, y);
+    const ids = [];
+    xs.forEach((a, i) => { ids.push(this.count('piston')); this.put(piston(this.X(a), f2(y + (o.h ?? 2.7)), len, w, period, duty, f2(((o.ph ?? 0) + i * (o.dph ?? 0.4)) % 1))); });
+    xs.forEach((a, i) => { if (i < n - 1) this.boltsAlong(this.X(a + 2), y, this.X(a + gap - 2), y, 1); });
+    this.boltsAlong(this.X(0.8), y, this.X(2), y, 1);
+    const x0 = this.x, t0 = Math.max(1.0, period * (1 - duty)), start = o.start ?? 0.55;
+    this.step(function* (e, ob, t) {
+      const { S } = e;
+      for (let i = 0; i < n; i++) {
+        const ps = e.find('piston', ids[i]), px = ps.part.x, xw = f2(px - d * (o.wait ?? 2.4)), xo = f2(px + d * (i < n - 1 ? 1.75 : 2.5));
+        yield* ob.go(xw, 2.5, 0.3);
+        const q0 = start + t * (t0 - 2.2 - start);   // 戻りきった直後から走り出す
+        yield* ob.waitUntil(() => { const tc = (((S.t + ps.part.phase * period) % period) + period) % period; return tc >= q0 && tc < q0 + 0.06; }, xw);
+        yield* ob.pass(xo, i < n - 1 ? (o.v ?? 4) : (o.v ?? 4));
+      }
+    }, true);
+    this.x = xe; return this;
+  }
+  // 踏み板と扉。板（幅 pw）に乗ると扉が開き、離れて 1.2 秒で閉まる。板の端から扉まで gap
+  plateDoor(o = {}) {
+    this.needFlat();
+    this.brake();
+    const d = this.d, y = this.y, pw = o.pw ?? 2.0, gap = o.gap ?? 1.5, dh = o.h ?? 3, k = this.count('plate'), id = `${this.id}_d${k}`;
+    const pc = 3.5 + pw / 2, dx = pc + pw / 2 + gap, xe = this.X(dx + 5);
+    this.floor(this.x, y, this.X(pc - pw / 2), y);
+    this.put(plate(this.X(pc), y, id, pw));
+    this.floor(this.X(pc + pw / 2), y, xe, y);
+    this.put(door(this.X(dx), y, id, dh));
+    this.boltsAlong(this.X(dx + 1.5), y, this.X(dx + 4), y, 2);
+    this.minY = Math.min(this.minY, y);
+    const xp = this.X(pc), xt = this.X(dx + 4);
+    this.step(function* (e, ob) {
+      const dr = e.find('door', k);
+      yield* ob.go(xp, 2.5, 0.2);
+      yield* ob.waitUntil(() => dr.state.open > 0.95, xp);
+      yield* ob.pass(xt, o.v ?? 3.6);
+    });
+    this.x = xe; return this;
+  }
+  // 向きが変わるベルト。L の長さ、period ごとに反転
+  flipbeltRun(L = 12, o = {}) {
+    const d = this.d, y = this.y, x2 = this.X(L), period = o.period ?? 6, sp = o.speed ?? 1.8;
+    const xa = Math.min(this.x, x2), xb = Math.max(this.x, x2);
+    this.minY = Math.min(this.minY, y);
+    this.put(flipbelt(f2(xa), y, f2(xb), y, sp, period, o.phase ?? 0));
+    this.boltsAlong(this.x + d * 1.5, y, this.x + d * (L - 1.5), y, o.n ?? 3);
+    this.step(function* (e, ob) { yield* ob.pass(x2, o.v ?? 3.4); });
+    this.x = x2; return this;
+  }
+  // 雲のトランポリン：乗ると自動で跳ね上がる。幅2.4、壁、高い床。h は 2.5〜4
+  bounceRise(h, o = {}) { // h は 5〜6.5（バウンスは 8.5 以上で大きく跳ぶ。それより低い段はバネ板を使う）
+    this.brake(1.0);
+    const d = this.d, y = this.y, cx = this.X(1.2), BW = 2.4, power = f2(o.power ?? (8.5 + (h + 0.9 - 5.34) / 1.25 + (globalThis.BNC?.dp ?? 0.3)));
+    this.put(bounce(cx, y, BW, power));
+    this.wall(BW, y, y + h - 0.15);
+    this.put(bolt(this.X(0.9), f2(y + 2.2)), bolt(this.X(1.1), f2(y + h - 0.6)));
+    this.minY = Math.min(this.minY, y);
+    const x0 = this.x, yEnd = y + h, so = globalThis.BNC?.so ?? 0.6, xs = this.X(so);
+    this.step(function* (e, ob) {
+      const { ctl, b } = e;
+      yield* ob.go(xs, 1.0, 0.3);                       // ゆっくり板に乗る（乗ると自動で跳ねる）
+      const K = globalThis.BNC?.k ?? 1, D = globalThis.BNC?.delay ?? 0;
+      for (let t = 0; t < D; t += 1 / 120) { ctl.tilt = 0; yield; }
+      for (; !(b.y > yEnd + 0.2 && (b.x - x0) * d > BW + 1.1);) { ctl.tilt = d * K; yield; }
+    });
+    this.x = this.X(BW); this.y = f2(y + h); return this;
+  }
+  // 自動往復足場で渡る。L=全長（足場の中心の移動 = L - w）、rise=高さの差
+  ferryGap(L, rise = 0, o = {}) {
+    this.flat(3, { n: 0 }); { const t = this.lastFlat; t.brake = 1.2; t.stop = 2.0; }
+    const d = this.d, y = this.y, w = o.w ?? 2.4, sp = o.speed ?? 1.0, k = this.count('ferry');
+    const ra = this.X(w / 2 + 0.2), rb = this.X(L - w / 2 - 0.2);
+    const part = { ...ferry(ra, y, rb, f2(y + rise), w, sp, o.pause ?? 1.5), phase: o.phase ?? 0 };
+    this.put(part);
+    this.minY = Math.min(this.minY, y);
+    this.put(bolt(this.X(L / 2), f2(y + 1.4 + rise / 2)));
+    const xend = this.X(L + 3), x0 = this.x, xw = f2(x0 - d * 1.5);
+    this.step(function* (e, ob) {
+      const { b } = e, fr = e.find('ferry', k), pt = fr.part, dir0 = Math.sign(pt.x2 - pt.x1) || d;
+      yield* ob.go(xw, 2.5, 0.3);
+      // 足場がこちらの端に来るのを待つ
+      yield* ob.waitUntil(() => fr.state.u < 0.12 && fr.state.dir < 0, xw);   // 足場がもどってくる途中で乗りに行く（止まっている間に間に合う）
+      let I = 0;
+      while (fr.state.u < 0.995) {
+        const cx = pt.x1 + fr.state.offset.x, vp = fr.state.dir > 0 ? dir0 * sp : fr.state.dir < 0 ? -dir0 * sp : 0;
+        const lim = Math.abs(b.x - cx) > 1.3 ? 2.5 : 1;     // 乗るまでは速く、乗ったら足場の中心を追う
+        const vT = vp + clamp((cx - b.x) * 2, -lim, lim);
+        I = clamp(I + (vT - b.vx) * (1 / 120) * 0.4, -0.6, 0.6);
+        e.ctl.tilt = clamp((vT - b.vx) * 0.3 + I, -1, 1);
+        yield;
+      }
+      yield* ob.go(xend, 3, 0.3, () => (b.x - x0) * d > L + 1.2);
+    });
+    this.x = this.X(L); this.y = f2(y + rise); return this;
+  }
   // ---- 終わり ----
   finish() {
     const x2 = this.X(7);
@@ -339,7 +446,7 @@ export class Builder {
 }
 
 // どの区間の手順かをログに出すため、セグメントの名前を step に付ける
-for (const k of ['flat', 'slope', 'crumbles', 'seesaw', 'belt', 'springRise', 'liftUp', 'fanRise', 'shuttleGap', 'turntableRise', 'hammerRun', 'gustGate', 'gateRun', 'rotorSweep', 'iceRun', 'buoyRun', 'currentRun', 'goldNook', 'finish']) {
+for (const k of ['flat', 'slope', 'crumbles', 'seesaw', 'belt', 'springRise', 'liftUp', 'fanRise', 'shuttleGap', 'turntableRise', 'hammerRun', 'gustGate', 'gateRun', 'rotorSweep', 'iceRun', 'buoyRun', 'currentRun', 'goldNook', 'pistonRun', 'plateDoor', 'flipbeltRun', 'bounceRise', 'ferryGap', 'finish']) {
   const orig = Builder.prototype[k];
   Builder.prototype[k] = function (...a) {
     const top = !this._in;

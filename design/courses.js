@@ -34,6 +34,7 @@ import { COURSES_W2 } from './courses_w2.js?v=20261210g';
 import { makeUra } from './courses_ura.js?v=20261210i';
 import { COURSES_U3 } from './courses_u3.js?v=20261210i';
 import { COURSES_W3 } from './courses_w3.js?v=20261210g';
+import { COURSES_W4 } from './courses_w4.js?v=20261210i';
 import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, arc, cb, shuttle, buoy, current, ice, gust, turntable } from './course_kit.js?v=20261210g';
 
 // =====================================================================
@@ -513,6 +514,12 @@ const c10 = chainCourse('c10', '時計塔の大試練', [
 
 const W1 = [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10].map((c) => ({ world: 1, theme: 'forest', ...c }));
 // ワールド2（海 c11〜c20）は courses_w2.js、ワールド3（高山 c21〜c30）は courses_w3.js
-export const COURSES = [...W1, ...COURSES_W2, ...COURSES_W3];
-// 裏ステージ（金のメダル5個で解放）：u1 森の夜／u2 嵐の海／u3 高山の夜
-export const COURSES_URA = [...makeUra({ chainCourse, c6, c7, c9 }), ...COURSES_U3];
+// ワールド5（工房 c41〜c50）は高山担当の courses_w5.js。まだ無いときは空配列で動く
+let COURSES_W5 = [];
+try { ({ COURSES_W5 } = await import('./courses_w5.js?v=20261210i')); } catch (e) { COURSES_W5 = []; }
+export const COURSES = [...W1, ...COURSES_W2, ...COURSES_W3, ...COURSES_W4, ...COURSES_W5];
+// 裏ステージ u1〜u5：u1 森の夜／u2 嵐の海／u3 高山の夜／u4 星の雲海／u5 工房の停電（高山担当の courses_u5.js、無ければ省く）
+let COURSES_U5 = [];
+try { ({ COURSES_U5 } = await import('./courses_u5.js?v=20261210i')); } catch (e) { COURSES_U5 = []; }
+const [_u1, _u2, _u4] = makeUra();
+export const COURSES_URA = [_u1, _u2, ...COURSES_U3, _u4, ...COURSES_U5];

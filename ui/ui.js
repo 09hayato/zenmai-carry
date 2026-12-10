@@ -20,6 +20,8 @@ const WORLDS = {
   1: { name: '森', theme: 'forest', col: '#6f9a5a' },
   2: { name: '海', theme: 'sea', col: '#3a8ea4' },
   3: { name: '高山', theme: 'mountain', col: '#5568a0' },
+  4: { name: '空', theme: 'sky', col: '#5aa8d8' },
+  5: { name: '工房', theme: 'workshop', col: '#b0643a' },
 };
 
 const SAVE_KEY = 'zenmai.v1.settings';
@@ -160,6 +162,9 @@ export function initUI(root, handlers = {}, opts = {}) {
   function refreshNext() {
     const b = $('[data-s=result] [data-act=next]'); if (!b) return;
     const nx = nextCourse(); b.hidden = !nx; b.disabled = !!nx && nx.unlocked === false;
+    const cur = courses.find(c => c.id === (resultCourse ?? lastCourse));
+    const newWorld = nx && cur && worldOf(nx) !== worldOf(cur);
+    b.firstChild.textContent = newWorld ? `次のワールドへ（${(opts.worlds?.[worldOf(nx)] || WORLDS[worldOf(nx)] || {}).name || worldOf(nx)}）` : '次のコース';
     // 次が無い（最終コース）なら「コース選択」を主ボタンに
     const q = $('[data-s=result] [data-act=quit]'); if (q) q.classList.toggle('sub', !!nx);
   }
@@ -201,7 +206,7 @@ export function initUI(root, handlers = {}, opts = {}) {
         ? `<div class="m">${medalSVG(b.medal)}</div><div><b>${fmtTime(b.time)}</b></div>`
         : `<div class="m none">${medalSVG(null)}</div><div class="none">--</div>`;
       const ura = !!c.ura;
-      return `<button class="zc-card ${c.unlocked ? '' : 'locked'} ${sp ? 'special' : ''} ${ura ? 'ura' : ''}" data-act="course" data-id="${esc(c.id)}" aria-label="${esc(c.name)}">
+      return `<button class="zc-card ${c.unlocked ? '' : 'locked'} ${sp ? 'special' : ''} ${ura ? 'ura' : ''}" data-w="${curWorld}" data-act="course" data-id="${esc(c.id)}" aria-label="${esc(c.name)}">
         <div class="art">${ura ? uraArt(curWorld) : miniArt(curWorld, i, sp)}<div class="num">${ura ? ICON.moon : i + 1}</div>${sp ? `<div class="rib">${ICON.star}腕試し</div>` : ''}${ura ? `<div class="rib ura">${ICON.moon}裏</div>` : ''}</div>
         <div class="body"><div class="name">${esc(c.name)}</div><div class="best">${best}</div></div>
         <div class="lock">${ICON.lock}${ura ? `<span class="gold">${medalSVG('gold')}<b>${c.goldCount ?? 0}/${c.needGold ?? 5}</b></span>` : '<span>前のコースをクリアで解放</span>'}</div></button>`;
@@ -284,7 +289,7 @@ export function initUI(root, handlers = {}, opts = {}) {
         <button class="zc-btn ${nx ? 'sub' : ''}" data-act="quit">コース選択</button>
       </div>
       <div class="zc-skip">タップで早送り</div>`;
-    showScreen('result');
+    showScreen('result'); refreshNext();
     const rows = [...p.querySelectorAll('.zc-row')];
     const scoreEl = p.querySelector('[data-k=score]');
     const total = r.score ?? 0;
@@ -705,7 +710,7 @@ function courseArt(i) {
 }
 
 function uraArt(world) {
-  const col = { 1: ['#1f3b34', '#2f5a46'], 2: ['#1b2f48', '#2a4a6a'], 3: ['#1b2145', '#34407a'] }[world] || ['#1b2145', '#34407a'];
+  const col = { 1: ['#1f3b34', '#2f5a46'], 2: ['#1b2f48', '#2a4a6a'], 3: ['#1b2145', '#34407a'], 4: ['#1b2f5a', '#3a5a9a'], 5: ['#2a1a10', '#4a2a1a'] }[world] || ['#1b2145', '#34407a'];
   return `<svg viewBox="0 0 150 60" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="ua${world}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col[0]}"/><stop offset="1" stop-color="${col[1]}"/></linearGradient></defs>
     <rect width="150" height="60" fill="url(#ua${world})"/><circle cx="118" cy="16" r="9" fill="#f7eed9"/><circle cx="122" cy="13" r="8" fill="${col[0]}"/>
     <g fill="#f7eed9" opacity=".8"><circle cx="20" cy="12" r="1"/><circle cx="52" cy="22" r="1.2"/><circle cx="84" cy="9" r="1"/><circle cx="104" cy="30" r="1"/><circle cx="34" cy="34" r=".8"/></g>
@@ -733,7 +738,7 @@ function skinSVG(colors) {
     <circle cx="36.5" cy="17" r="1.8" fill="#3f2616"/><circle cx="43.5" cy="17" r="1.8" fill="#3f2616"/><line x1="40" y1="7" x2="40" y2="2" stroke="#3f2616" stroke-width="2"/><circle cx="40" cy="2" r="2" fill="#ffc56b" stroke="#3f2616" stroke-width="1"/></svg>`;
 }
 function miniArt(world, i, special) {
-  const bg = { 1: ['#7fae6a', '#5b8a52'], 2: ['#7fcad6', '#3a8ea4'], 3: ['#9fb0dc', '#5568a0'] }[world] || ['#7fae6a', '#5b8a52'];
+  const bg = { 1: ['#7fae6a', '#5b8a52'], 2: ['#7fcad6', '#3a8ea4'], 3: ['#9fb0dc', '#5568a0'], 4: ['#bfe0f4', '#f4b996'], 5: ['#6b4428', '#3f2a20'] }[world] || ['#7fae6a', '#5b8a52'];
   const gid = 'ma' + world + '_' + i;
   const r = ((i * 7919) % 100) / 100; // コースごとに足場の形を少し変える
   const y1 = 38 + r * 14, y2 = 48 - r * 12;
