@@ -10,34 +10,25 @@ b.flat(10, { say: 'AとBを同時におしながら\n傾けると動く仕掛け
   .say('磁石のレールは\nAB両おしで壁も走れる', 1)
   .magnetClimb(7)
   .flat(6)
-  .pistonRun(1, { period: 4, duty: 0.4 })
-  .flat(5, { cp: true })
   .abliftHop(14, 3)
-  .flat(5)
-  .flipbeltRun(10, { period: 5, speed: 2 })
   .flat(5, { cp: true })
   .magnetClimb(8)
-  .flat(5)
-  .hammerRun({ period: 4.2, ph: 0.5 })
-  .flat(5, { cp: true })
-  .plateDoor({ gap: 2.0, pw: 1.6 })
-  .abliftHop(12, 2)
-  .flat(5, { cp: true })
-  .gustGate(6)
-  .flat(5)
-  .magnetClimb(9)
   .flat(5, { cp: true })
   .goldNook()
+  .flat(22, { cp: true })                       // 塔：折り返しながら上へ（バネ → リフト）
+  .springTurn(3.4)
+  .flat(14, { cp: true })
+  .liftTurn(5)
+  .flat(18, { cp: true })
+  .pistonRun(1, { period: 4, duty: 0.4 })
+  .flat(5, { cp: true })
+  .coasterRun({ k: 3 })           // ジェットコースター（傾き最大90°の区間）
   .flat(5, { cp: true })
   .abliftHop(16, 4)
   .flat(6, { cp: true })
-  .pistonRun(2, { gap: 7, period: 4, duty: 0.4 })
-  .flat(5, { cp: true })
-  .magnetClimb(7)
-  .flat(5, { cp: true })
   .magnetClimb(8)
   .flat(5)
   .finish();
 
-export const COURSES_U6 = [{ ...b.build({ gold: 190, silver: 290 }), ura: true, needGold: 5 }];
+export const COURSES_U6 = [{ ...b.build({ gold: 172, silver: 262 }), ura: true, needGold: 5 }];
 export const PLAN_U6 = { u6: b.plan };

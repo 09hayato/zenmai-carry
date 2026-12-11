@@ -9,8 +9,8 @@
 // partState（ゲーム本体の取り決め）：{ t, offset:{x,y}, angle, open, press, shake, fallen, active, collected }
 //   update(dt) を partState なしで呼ぶと、プレビュー用に自分で動く（デモ動作）。
 
-import { getSkin } from './skins.js?v=20261211c';
-import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261211c';   // UI と共通のフェルト＋縫い目（canvas 生成）
+import { getSkin } from './skins.js?v=20261211d';
+import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261211d';   // UI と共通のフェルト＋縫い目（canvas 生成）
 
 
 // ---------------- パレット（Blender 版と同じ色） ----------------
@@ -524,6 +524,16 @@ function segFrame(T, x1, y1, x2, y2) {
   const m = new T.Matrix4().makeRotationZ(a).setPosition(x1, y1, 0);
   return { m, L, a, x1, y1 };
 }
+// 急な足場（約53°以上）の上端は、本体 parts.js の slab() と同じ規則で、丸い端の分（r*|uy|、r=厚み/2）だけ縮める。
+// 縮めないと壁の上端が床の上面より上に出て、角に出っ張りが見える（c1 x=48.3 など）
+const GIRDER_R = 0.15;
+function trimSteep(x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+  if (Math.abs(uy) > 0.8) {
+    if (uy > 0) { x2 -= ux * GIRDER_R * uy; y2 -= uy * GIRDER_R * uy; } else { x1 += ux * GIRDER_R * -uy; y1 += uy * GIRDER_R * -uy; }
+  }
+  return [x1, y1, x2, y2];
+}
 function addBadge(group, key, x, y, z, size = 0.42) {
   const T = K.THREE;
   const me = new T.Mesh(K.G.plane, key === 'B' ? K.mat.badgeB : K.mat.badgeA);
@@ -539,12 +549,12 @@ export function createGirderBatch(THREE, parts) {
   for (const p of parts) {
     if (p.type !== 'girder') continue;
     if (p.x1 === p.x2) { // 縦の壁も同じフェルトの柱として横向きの帯で描く（見た目は壁）
-      const lo = Math.min(p.y1, p.y2), hi = Math.max(p.y1, p.y2);
+      const lo = Math.min(p.y1, p.y2), hi = Math.max(p.y1, p.y2) - GIRDER_R;
       const m = new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(p.x1 + 0.15, lo, 0);
-      frames.push({ m, L: hi - lo });
+      frames.push({ m, L: Math.max(0.05, hi - lo) });
       continue;
     }
-    const f = segFrame(THREE, p.x1, p.y1, p.x2, p.y2);
+    const f = segFrame(THREE, ...trimSteep(p.x1, p.y1, p.x2, p.y2));
     frames.push({ m: f.m, L: f.L });
   }
   const g = laneBatch(THREE, 'girder', frames);
@@ -905,11 +915,11 @@ export function createPart(THREE, part) {
 const BUILDERS = {
   girder(T, p) {
     if (p.x1 === p.x2) {
-      const lo = Math.min(p.y1, p.y2), hi = Math.max(p.y1, p.y2);
-      const g = laneGroup(T, 'girder', hi - lo); g.rotation.z = Math.PI / 2; g.position.set(p.x1 + 0.15, lo, 0);
+      const lo = Math.min(p.y1, p.y2), hi = Math.max(p.y1, p.y2) - GIRDER_R;
+      const g = laneGroup(T, 'girder', Math.max(0.05, hi - lo)); g.rotation.z = Math.PI / 2; g.position.set(p.x1 + 0.15, lo, 0);
       return { object: g };
     }
-    const fr = segFrame(T, p.x1, p.y1, p.x2, p.y2);
+    const fr = segFrame(T, ...trimSteep(p.x1, p.y1, p.x2, p.y2));
     const g = laneGroup(T, 'girder', fr.L); g.position.set(fr.x1, fr.y1, 0); g.rotation.z = fr.a;
     return { object: g };
   },

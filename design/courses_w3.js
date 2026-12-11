@@ -124,41 +124,39 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
   done(b, { gold: 140, silver: 220 });
 }
 
-// ---- c24 凍る登山道（氷＋ハンマー＋上り）----
+// ---- c24 氷の塔（塔：折り返しながら約27m上へ。氷・突風・ハンマー・バネ・リフト・風の柱）----
+// 黄金の歯車の寄り道（goldNook）は上の段との間が 6m 以上ある段にだけ置く（liftTurn(6)）
 {
-  const b = B('c24', '凍る登山道');
-  b.flat(10)
-    .slope(16, 2.8)
-    .hammerRun({ ph: 0.5 })
-    .flat(6, { cp: true })
-    .iceRun(12, 1.2)
-    .liftUp(5)
-    .flat(8)
-    .iceRun(16)
-    .hammerRun({ period: 4.4, ph: 0.6 })
-    .flat(6)
-    .fanRise(5)
-    .flat(8, { cp: true })
+  const b = B('c24', '氷の塔');
+  b.flat(12, { say: '氷の塔をのぼろう\n折り返しながら上へ！' })
+    .iceRun(10)
+    .flat(5, { cp: true })
+    .springTurn(3.4)
+    .flat(5)
     .goldNook()
+    .flat(5, { cp: true })
+    .liftTurn(6)
+    .flat(4)
+    .gustGate(6)
+    .flat(5, { cp: true })
+    .springTurn(3.6)
+    .flat(8)
+    .hammerRun({ ph: 0.5 })
+    .flat(4, { cp: true })
+    .liftTurn(5)
+    .flat(4)
+    .iceRun(8)
+    .flat(4)
+    .gustGate(6)
+    .flat(5, { cp: true })
+    .springTurn(3.2)
+    .flat(5)
+    .iceRun(8)
+    .flat(4, { cp: true })
+    .fanRise(4)
     .flat(6)
-    .iceRun(14, 2.4)
-    .springRise(3.4)
-    .flat(8)
-    .belt(10, 2)
-    .flat(8)
-    .crumbles(5)
-    .flat(8, { cp: true })
-    .gustGate(7)
-    .iceRun(12)
-    .hammerRun({ ph: 0.4 })
-    .flat(6)
-    .liftUp(4.5)
-    .flat(8)
-    .iceRun(14, 1.6)
-    .springRise(3.6)
-    .flat(10)
     .finish();
-  done(b, { gold: 135, silver: 210 });
+  done(b, { gold: 102, silver: 155 });
 }
 
 // ---- c25 ロープウェイ駅（横移動リフトで谷をわたる）----
@@ -267,42 +265,32 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
   done(b, { gold: 150, silver: 235 });
 }
 
-// ---- c28 氷河クレバス（谷わたりが多い）----
+// ---- c28 雪山ジェットコースター（レールをはさんで走る区間が2つ。傾き最大90°の区間つき）----
 {
-  const b = B('c28', '氷河クレバス');
-  b.flat(10)
-    .shuttleGap(14, 2)
-    .flat(6)
-    .crumbles(6)
-    .flat(6, { cp: true })
-    .turntableRise(1.4, 10)
+  const b = B('c28', '雪山ジェットコースター');
+  b.flat(12, { say: '雪山を駆けぬけろ！\nレールは大きく傾けて加速' })
     .iceRun(12)
-    .springRise(3.6)
-    .flat(8)
     .flat(6, { cp: true })
-    .goldNook()
-    .flat(6)
-    .gustGate(7)
-    .flat(6)
-    .hammerRun({ ph: 0.5 })
-    .flat(6)
-    .liftUp(5)
-    .flat(8, { cp: true })
-    .iceRun(14, 2.2)
-    .seesaw(6, 0.18)
-    .flat(6)
-    .turntableRise(1.4, 10)
+    .springRise(3.2)
     .flat(8)
-    .shuttleGap(14, 3.2)
-    .flat(8, { cp: true })
-    .crumbles(5)
+    .coasterRun({ gold: true })
+    .flat(6, { cp: true })
+    .gustGate(6)
+    .flat(5)
+    .liftUp(4.5)
     .flat(6)
-    .fanRise(5.5)
+    .iceRun(12, 1.4)
+    .flat(5, { cp: true })
+    .fanRise(5)
+    .flat(8, { cp: true })
+    .coasterRun({ k: 5, L: 22 })
+    .flat(6, { cp: true })
+    .crumbles(4)
+    .flat(5)
+    .springRise(3.4)
     .flat(8)
-    .springRise(3.6)
-    .flat(10)
     .finish();
-  done(b, { gold: 150, silver: 230 });
+  done(b, { gold: 133, silver: 204 });
 }
 
 // ---- c29 吹雪の尾根（全部入りの手前）----
@@ -352,9 +340,13 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .belt(10, 1.8)
     .flat(6)
     .seesaw(7, 0.15)
-    .flat(8)
+    .flat(8, { cp: true })
     .fanRise(4)
-    .flat(8)
+    .flat(24)
+    .springTurn(3.4)
+    .flat(16)
+    .liftTurn(5)
+    .flat(20, { cp: true })
     .hammerRun({ ph: 0.5 })
     .flat(6, { cp: true })
     .liftUp(4.5)
@@ -364,10 +356,8 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .rotorSweep()
     .flat(6, { cp: true })
     .shuttleGap(14, 2)
-    .flat(8)
-    .buoyRun(3)
-    .flat(8)
-    .currentRun(12)
+    .flat(8, { cp: true })
+    .coasterRun({ k: 3 })
     .flat(8, { cp: true })
     .iceRun(16, 2)
     .flat(6)
@@ -389,7 +379,7 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .liftUp(5)
     .flat(8)
     .finish();
-  done(b, { gold: 215, silver: 335 });
+  done(b, { gold: 267, silver: 407 });
 }
 
 export const COURSES_W3 = built.map((o) => o.course);

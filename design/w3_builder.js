@@ -2,7 +2,7 @@
 // 左から右（d=+1）／右から左（d=-1）へカーソルを進めながら、足場・仕掛けを置く。
 // 置くと同時に、その区間を自動操縦で通るための手順（plan）も作る（tools/sim/scripts_w3.mjs が使う）。
 // 各セグメントの寸法は courses.js 冒頭のコメントと、c1〜c10 で自動操縦クリア済みの形に合わせてある。
-import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, shuttle, ice, gust, turntable, buoy, current, bounce, ferry, piston, plate, door, flipbelt, ablift, magnet } from './course_kit.js?v=20261211c';
+import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, shuttle, ice, gust, turntable, buoy, current, bounce, ferry, piston, plate, door, flipbelt, ablift, magnet, arc } from './course_kit.js?v=20261211d';
 
 const f2 = (v) => +v.toFixed(3);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -355,9 +355,8 @@ export class Builder {
     this.brake();
     const d = this.d, y = this.y, pw = o.pw ?? 2.0, gap = o.gap ?? 1.5, dh = o.h ?? 3, k = this.count('plate'), id = `${this.id}_d${k}`;
     const pc = 3.5 + pw / 2, dx = pc + pw / 2 + gap, xe = this.X(dx + 5);
-    this.floor(this.x, y, this.X(pc - pw / 2), y);
+    this.floor(this.x, y, xe, y);                     // 床は途切れさせない（板の沈み0.12が段差になって台車が引っかかるため。板は床の上面に重ねる）
     this.put(plate(this.X(pc), y, id, pw));
-    this.floor(this.X(pc + pw / 2), y, xe, y);
     this.put(door(this.X(dx), y, id, dh));
     this.boltsAlong(this.X(dx + 1.5), y, this.X(dx + 4), y, 2);
     this.minY = Math.min(this.minY, y);
@@ -487,6 +486,88 @@ export class Builder {
     });
     this.x = xe; this.y = f2(y + h); return this;
   }
+  // ---- v7：塔（折り返して上へ）----
+  // バネで折り返す：バネ板（幅2.6）→ 壁。上の床は手前側（来た向き）から始まり、ふたたび逆向きに進む。h は 2.5〜3.6
+  springTurn(h, o = {}) {
+    this.guard('B', false, 0, 2.6);
+    this.brake();
+    const d = this.d, y = this.y, PW = 2.6, cx = this.X(PW / 2), power = f2(Math.sqrt(19.6 * (h + 0.7)));
+    this.put(spring(cx, y, PW, power));
+    this.wall(PW, y, y + h - 0.15);
+    this.put(bolt(cx, f2(y + 2.0)), bolt(this.X(-1.2), f2(y + h + 0.6)));
+    this.minY = Math.min(this.minY, y);
+    const x0 = this.x, xs = this.X(PW / 2 + (globalThis.SPR?.so2 ?? 0)), yEnd = y + h, xedge = this.X(-0.2);
+    this.step(function* (e, ob) {
+      const { ctl, b } = e;
+      yield* ob.go(xs, 1.3, 0.4);
+      yield* ob.waitUntil(() => Math.abs(b.x - xs) < 0.3 && Math.abs(b.vx) < 0.15, xs);
+      ctl.b = true; yield* ob.wait(0.1, xs); ctl.b = false;
+      for (; !(b.y > yEnd - 0.1);) { ctl.tilt = 0; yield; }      // まっすぐ上がる
+      for (; !(b.y > yEnd + 0.2 && (b.x - xedge) * d < -0.8);) { ctl.tilt = -d * (o.k ?? 1); yield; }
+    });
+    this.x = xedge; this.y = f2(y + h); this.d = -d; return this;
+  }
+  // リフトで折り返す：リフト（A、幅4.2）。上の床はリフトの手前の端から逆向きに続く。h は 4 以上
+  liftTurn(h, o = {}) {
+    this.guard('A', false, 0, 4.2);
+    this.brake();
+    const d = this.d, y = this.y, k = this.count('lift'), cx = this.X(2.1);
+    const xa = this.X(0), xb = this.X(4.2);
+    this.put(lift(Math.min(xa, xb), y, Math.max(xa, xb), y, 0, h, o.speed ?? 1.6));
+    this.put(W(this.X(4.35), y, f2(y + h)));
+    this.put(bolt(cx, f2(y + 1.6 + h / 2)));
+    const x0 = this.x, xout = this.X(-6);
+    this.step(function* (e, ob) {
+      const { ctl, b } = e, lf = e.find('lift', k);
+      yield* ob.go(cx, 3, 0.25);
+      ctl.a = true; yield* ob.waitUntil(() => lf.state.offset.y > h - 0.01, cx);
+      yield* ob.go(xout, 3, 0.25, () => (b.x - x0) * d < -1.2); ctl.a = false;
+    });
+    this.x = this.X(0); this.y = f2(y + h); this.d = -d; return this;
+  }
+  // ---- v7：ジェットコースター（c8 と同じ形）----
+  // 床の上のレールに入り、k 段（奇数）のヘアピンで上り、長い下りで床へ戻る。傾き最大 90° の区間（tiltzone）つき。
+  // 前に床 12m（助走の6mを含む）、あとに 20m の床を作る。レールの線は上の車輪の下端（床+1.1）。d=+1 のみ。
+  coasterRun(o = {}) {
+    this.needFlat(); this.brake(2);
+    const RR = 3, k = o.k ?? 3, L = o.L ?? 33, y0 = this.y, R0 = 1.1;
+    const H = 2 * RR * (k - 1), DL = Math.round(3.8 * H), x0 = this.x + 12;   // レール始点
+    const xr = x0 + L, xl = x0 - 5;
+    const Y = (j) => f2(y0 + R0 + 2 * RR * j);
+    this.floor(this.x, y0, x0 + 8, y0);
+    this.put(G(f2(x0), f2(y0 + 1.0), f2(x0 + 5), Y(0)), G(f2(x0 + 5), Y(0), f2(xr), Y(0)));
+    for (let j = 0; j < k - 1; j++) {
+      if (j % 2 === 0) { this.put(arc(xr, y0 + R0 + 2 * RR * j + RR, RR, -90, 90), G(xr, Y(j + 1), xl, Y(j + 1))); }
+      else { this.put(arc(xl, y0 + R0 + 2 * RR * j + RR, RR, 270, 90, -5), G(xl, Y(j + 1), xr, Y(j + 1))); }
+    }
+    const xd = xr + DL;                                     // 下りの終わり
+    this.put(G(f2(xr), Y(k - 1), f2(xd), f2(y0 + R0)));
+    this.floor(xd - 3, y0, xd + 20, y0);
+    this.put({ type: 'tiltzone', x1: f2(x0 - 1), x2: f2(xd + 4), maxTilt: 90 });
+    // ボルト：車の中心の高さ（1段目 +0.8、さかさの段は線+0.4、上の段は線-0.6）
+    const bl = [];
+    for (let x = x0 + 8; x < xr - 3; x += 7) bl.push(bolt(f2(x), f2(y0 + 0.8)));
+    for (let j = 1; j < k; j++) {
+      const up = j % 2 === 1, yy = j === k - 1 ? Y(j) - 0.6 : Y(j) + 0.4;
+      for (let i = 0; i < 4; i++) bl.push(bolt(f2(up ? xr - 3 - i * 8 : xl + 3 + i * 8), f2(yy)));
+    }
+    this.put(bl);
+    if (o.gold) this.put(gold(f2(x0 + 18), f2(Y(1) + 0.4)));
+    this.boltsAlong(xd + 2, y0, xd + 14, y0, 2);
+    this.minY = Math.min(this.minY, y0);
+    const V = o.v ?? 15, C = o.c ?? 0.45, xs = this.x, xend = f2(xd + 14);
+    this.step(function* (e, ob) {
+      const { ctl, b } = e;
+      yield* ob.go(f2(x0 - 4), 2.5, 0.4);
+      for (; !(b.x > xd - 1 && b.y < y0 + 3);) {
+        const sgn = Math.abs(b.vx) > 1 ? Math.sign(b.vx) : 1;
+        ctl.tilt = clamp((V - Math.abs(b.vx)) * 0.5, -C, C) * sgn;
+        yield;
+      }
+      yield* ob.go(xend, 3, 0.4);
+    });
+    this.x = f2(xd + 20); this.y = y0; return this;
+  }
   // ---- 終わり ----
   finish() {
     const x2 = this.X(7);
@@ -507,7 +588,7 @@ export class Builder {
 }
 
 // どの区間の手順かをログに出すため、セグメントの名前を step に付ける
-for (const k of ['flat', 'slope', 'crumbles', 'seesaw', 'belt', 'springRise', 'liftUp', 'fanRise', 'shuttleGap', 'turntableRise', 'hammerRun', 'gustGate', 'gateRun', 'rotorSweep', 'iceRun', 'buoyRun', 'currentRun', 'goldNook', 'pistonRun', 'plateDoor', 'flipbeltRun', 'bounceRise', 'ferryGap', 'abliftHop', 'magnetClimb', 'finish']) {
+for (const k of ['flat', 'slope', 'crumbles', 'seesaw', 'belt', 'springRise', 'liftUp', 'fanRise', 'shuttleGap', 'turntableRise', 'hammerRun', 'gustGate', 'gateRun', 'rotorSweep', 'iceRun', 'buoyRun', 'currentRun', 'goldNook', 'pistonRun', 'plateDoor', 'flipbeltRun', 'bounceRise', 'ferryGap', 'abliftHop', 'magnetClimb', 'springTurn', 'liftTurn', 'coasterRun', 'finish']) {
   const orig = Builder.prototype[k];
   Builder.prototype[k] = function (...a) {
     const top = !this._in;

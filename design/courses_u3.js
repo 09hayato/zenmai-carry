@@ -16,23 +16,22 @@ b.flat(10, { say: '吹雪の夜の山…\n氷と風と回る橋が待ってい�
   .flat(3, { cp: true })
   .shuttleGap(14, 3)
   .flat(4)
-  .turntableRise(1.4, 10)
-  .flat(4)
   .hammerRun({ period: 4.4, ph: 0.55 })
-  .flat(3, { cp: true })
+  .flat(22)                       // 塔：折り返しながら上へ（バネ → リフト）
+  .springTurn(3.4)
+  .flat(14, { cp: true })
+  .liftTurn(5)
+  .flat(18)
   .fanRise(5)
-  .flat(4)
-  .flat(3, { cp: true })
-  .liftUp(5)
-  .flat(4)
-  .iceRun(14, 2.4)
-  .springRise(3.4)
-  .flat(4)
-  .turntableRise(2.0, 10)
   .flat(4, { cp: true })
-  .shuttleGap(12, 3)
+  .turntableRise(1.8, 10)
+  .flat(6)
+  .coasterRun({ k: 3 })           // ジェットコースター（傾き最大90°の区間）
+  .flat(4, { cp: true })
+  .iceRun(10, 1.6)
+  .springRise(3.4)
   .flat(4)
   .finish();
 
 export const PLAN_U3 = { u3: b.plan };
-export const COURSES_U3 = [{ ...b.build({ gold: 145, silver: 225 }), ura: true, needGold: 5 }];
+export const COURSES_U3 = [{ ...b.build({ gold: 173, silver: 264 }), ura: true, needGold: 5 }];

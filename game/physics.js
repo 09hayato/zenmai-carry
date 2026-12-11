@@ -66,8 +66,9 @@ export function contactPoint(col, px, py, r) {
   let dx = px - cx, dy = py - cy;
   const d2 = dx * dx + dy * dy, R = r + rr;
   if (d2 >= R * R) return null;
-  // 継ぎ目・段差の角で車輪が後ろ向きに押し返されないよう、端点の接触で面の法線に近いときは面の法線を使う
-  if (col.kind === 'seg' && (cT === 0 || cT === 1)) {
+  // 継ぎ目・段差の角で車輪が後ろ向きに押し返されないよう、端点の接触で面の法線に近いときは面の法線を使う。
+  // ただし折れ角の大きい角（床の端と壁など）や自由端では、面を延長した見えない壁になってしまうので、本物の丸い端を使う（col.capA/capB=false）
+  if (col.kind === 'seg' && ((cT === 0 && col.capA !== false) || (cT === 1 && col.capB !== false))) {
     let fx = -(col.by - col.ay), fy = col.bx - col.ax;
     const fl = Math.hypot(fx, fy) || 1; fx /= fl; fy /= fl;
     const side = dx * fx + dy * fy;
@@ -258,7 +259,9 @@ export function stepCart(b, world, dt) {
     const target = Math.atan2(world.gx, -world.gy);
     let d = b.a - target;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    const K = (b.airRight ?? 16) * (bottomOn ? 0.8 : 1), C = b.airDamp ?? 4.5;
+    // 荷台・角の円だけが床の角に乗って車輪が宙に浮いた状態（高中心）は、釣り合ってしまい動けなくなるので、強く立て直して車輪を着けさせる
+    const onBody = bottomOn + topOn === 0 && contacts.some(k => k.pen >= -0.005);
+    const K = (b.airRight ?? 16) * (bottomOn ? 0.8 : 1) * (onBody ? 3.5 : 1), C = b.airDamp ?? 4.5 * (onBody ? 1.6 : 1);
     b.w += (-K * Math.sin(d) - C * b.w) * dt;
   }
   // 地面に上の車輪だけが着いている間は立て直さない（逆さ走行）
@@ -325,4 +328,21 @@ export function hitsHazard(b, hazards) {
     }
   }
   return null;
+}
+
+// 詰み解消：荷台や角の円が床の角に乗ったり、車輪が角に挟まったりして、傾けても0.6秒以上動かないときに、小さく跳ねさせて外す。
+// 車輪だけで直立して壁に押しつけている通常の停止には働かない。main.js と tools/sim の両方が毎ステップ呼ぶ。戻り値 true＝跳ねさせた
+export function unstick(b, res, tilt, dt) {
+  if (globalThis.process && process.env.NOUNSTICK) return false;
+  const sp = Math.hypot(b.vx, b.vy);
+  const a = Math.atan2(Math.sin(b.a), Math.cos(b.a));
+  const trapped = res.bodyHit || Math.abs(a) > 0.25;
+  if (sp < 0.15 && Math.abs(tilt) > 0.3 && trapped && res.contacts.length) b.stuckT = (b.stuckT || 0) + dt;
+  else b.stuckT = Math.min(0, b.stuckT || 0) + (b.stuckT < 0 ? dt : 0);
+  if (b.stuckT > 0.6) {
+    b.stuckT = -0.5;
+    b.vy += 3.8; b.vx += Math.sign(tilt) * 1.2;
+    return true;
+  }
+  return false;
 }

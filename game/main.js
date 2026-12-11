@@ -1,10 +1,11 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, BREAK_SPEED } from './physics.js?v=20261211c';
-import { createRuntime } from './parts.js?v=20261211c';
-import { createInput } from './input.js?v=20261211c';
-import { createSfx } from './sfx.js?v=20261211c';
-import { save } from './save.js?v=20261211c';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, unstick, BREAK_SPEED } from './physics.js?v=20261211d';
+import { createRuntime } from './parts.js?v=20261211d';
+import { createInput } from './input.js?v=20261211d';
+import { createSfx } from './sfx.js?v=20261211d';
+import { zonesOf, baseMax, targetMax, slewMax, physAngle } from './tiltzone.js?v=20261211d';
+import { save } from './save.js?v=20261211d';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -191,7 +192,7 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
       let vis = null;
       if (part.type === 'bolt' && G_.boltBatch) rt.batchIndex = boltIdx++;
       const batched = (part.type === 'girder' && girderBatch.object) || (part.type === 'bolt' && G_.boltBatch);
-      if (!batched) { try { vis = models.createPart(THREE, part); } catch (e) { console.warn('createPart 失敗', part.type, e); } }
+      if (!batched && part.type !== 'tiltzone') { try { vis = models.createPart(THREE, part); } catch (e) { console.warn('createPart 失敗', part.type, e); } }
       const wrap = new THREE.Group();
       let inner = null;
       if (vis && vis.object) {
@@ -284,9 +285,12 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
       const B = [has('launcher') && 'バネ', has('turntable') && '回転'].filter(Boolean);
       ui.setButtonLabels({ a: A.length ? A.join('・') : 'リフト・門', b: B.length ? B.join('・') : 'バネ' });
     }
-    G_.maxTiltDeg = course.maxTilt ?? DEFAULT_MAX_TILT;
+    G_.zones = zonesOf(course);
+    G_.peakTilt = Math.max(baseMax(course), ...G_.zones.map(z => z.max));
+    G_.maxTiltDeg = baseMax(course);
     G_.maxTilt = G_.maxTiltDeg * Math.PI / 180;
-    input.maxTiltDeg = G_.maxTiltDeg; input.keyTilt = 0;
+    input.maxTiltDeg = G_.maxTiltDeg; input.peakTiltDeg = G_.peakTilt; input.keyTilt = 0;
+    updateTiltMax(0, true);
     input.tilt = 0; input.visTilt = 0; input.gyro.base = null; // 開始時の姿勢を基準に
     G_.state = 'play';
     ui.showScreen('hud');
@@ -302,6 +306,7 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
   function respawn() {
     for (const p of G_.parts) if (p.rt.type === 'crumble' || p.rt.type === 'launcher') p.rt.reset();
     placeCart(G_.respawn.x, G_.respawn.y);
+    updateTiltMax(0, true);
     safe(() => cartVis.reset());
     G_.state = 'play';
     sfx.play('respawn');
@@ -439,6 +444,15 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
     }
   }
 
+  // 区間（tiltzone）に合わせて傾きの最大角をなめらかに変える。snap=true で即座に
+  function updateTiltMax(dt, snap) {
+    if (!G_.course || !G_.zones) return;
+    const t = targetMax(G_.course, G_.zones, body.x);
+    G_.maxTiltDeg = snap || !G_.zones.length ? t : slewMax(G_.maxTiltDeg, t, dt);
+    G_.maxTilt = G_.maxTiltDeg * Math.PI / 180;
+    input.maxTiltDeg = G_.maxTiltDeg;
+  }
+
   // ---- 1ステップの物理と判定 ----
   function simStep(dt) {
     G_.simTime += dt;
@@ -452,7 +466,8 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
 
     G_.time += dt;
     G_.grace -= dt;
-    const ang = input.tilt * G_.maxTilt * (G_.maxTiltDeg > DEFAULT_MAX_TILT + 4 ? 1 : PHYS_GAIN);
+    updateTiltMax(dt, false);
+    const ang = physAngle(input.tilt, G_.maxTiltDeg);
     G_.gravAngle = ang;
     const og0 = cartOrigin(body);
     const world = { colliders: near.colliders, gx: G * Math.sin(ang), gy: -G * Math.cos(ang), ax: 0, ay: 0 };
@@ -468,6 +483,7 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
     const wasAir = !body.grounded;
     const r = stepCart(body, world, dt);
     G_.lastImpact = r.impact;
+    if (unstick(body, r, input.tilt, dt)) sfx.play('spring');
 
     // 崩れる足場：車輪が乗ったら作動
     for (const col of r.wheelCols) if (col.owner && col.owner.touch) col.owner.touch(ctx);

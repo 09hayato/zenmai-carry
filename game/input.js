@@ -120,7 +120,7 @@ export function createInput(ui, getSettings) {
     if (inp.override != null) target = inp.override;
     else if (kl || kr) {
       const dir = (kr ? 1 : 0) - (kl ? 1 : 0);
-      if (maxTiltDeg > 30) {
+      if ((inp.peakTiltDeg || maxTiltDeg) > 30) {
         // 大きく傾けるコース：押している間なめらかに増える（約110°/秒）。反対を押すと速く戻る
         const rate = 110 / maxTiltDeg;
         const back = Math.sign(inp.keyTilt) !== dir && inp.keyTilt !== 0 ? 2.5 : 1;
@@ -137,7 +137,7 @@ export function createInput(ui, getSettings) {
       target = Math.max(-1, Math.min(1, d / Math.max(15, maxTiltDeg * 0.85) * sens)) * (s.gyroInvert ? -1 : 1);
       if (Math.abs(uiIn.tilt || 0) > 0.05) target = uiIn.tilt;
     } else target = uiIn.tilt || 0;
-    if (!(kl || kr) && inp.override == null && maxTiltDeg > 30) inp.keyTilt += (0 - inp.keyTilt) * Math.min(1, dt * 6);
+    if (!(kl || kr) && inp.override == null && (inp.peakTiltDeg || maxTiltDeg) > 30) inp.keyTilt += (0 - inp.keyTilt) * Math.min(1, dt * 6);
     else if (!(kl || kr)) inp.keyTilt = 0;
     target = Math.max(-1, Math.min(1, target));
     inp.rawTilt = target;

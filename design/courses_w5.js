@@ -106,35 +106,35 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
   done(b, { gold: 153, silver: 234 });
 }
 
-// ---- c44 ひみつの扉（plate+door 初登場）----
+// ---- c44 歯車の昇降塔（plate+door 初登場。塔：折り返しながら約25m上へ）----
+// 扉・プレスは上の段にはみ出す（扉は開くと 3.2m せり上がる）ので、そういう段は上の段との間を 7m あける（liftTurn(7)）
 {
-  const b = B('c44', 'ひみつの扉');
+  const b = B('c44', '歯車の昇降塔');
   b.flat(14, { say: '板にのると扉が開く\n離れると閉まるよ！' })
-    .slope(12, 2)
-    .flat(6)
     .plateDoor({ gap: 1.2 })
-    .flat(6, { cp: true })
-    .springRise(3)
-    .flat(8)
-    .plateDoor({ gap: 1.5 })
-    .flat(6)
-    .liftUp(4)
-    .flat(8)
-    .pistonRun(1)
-    .flat(6, { cp: true })
-    .plateDoor({ gap: 1.8, pw: 1.8 })
-    .flat(6)
-    .goldNook()
-    .flat(6)
+    .flat(5, { cp: true })
     .crumbles(4)
-    .flat(8, { cp: true })
+    .flat(4)
+    .liftTurn(7)
+    .flat(4)
+    .plateDoor({ gap: 1.5 })
+    .flat(5, { cp: true })
+    .pistonRun(1)
+    .flat(4)
+    .liftTurn(7)
+    .flat(4)
+    .goldNook()
+    .flat(4, { cp: true })
+    .pistonRun(1)
+    .flat(4)
+    .liftTurn(7)
+    .flat(4)
+    .plateDoor({ gap: 1.8, pw: 1.8 })
+    .flat(5, { cp: true })
     .fanRise(4)
-    .flat(8)
-    .plateDoor({ gap: 2.2, pw: 1.6 })
-    .pistonRun(2, { gap: 7 })
-    .flat(8)
+    .flat(6)
     .finish();
-  done(b, { gold: 125, silver: 190 });
+  done(b, { gold: 112, silver: 171 });
 }
 
 // ---- c45 からくり二重扉 ----
@@ -236,36 +236,30 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
   done(b, { gold: 142, silver: 216 });
 }
 
-// ---- c48 大歯車のてっぺん（回転板・シャトルも）----
+// ---- c48 からくりコースター（レールをはさんで走る区間が2つ。傾き最大90°の区間つき）----
 {
-  const b = B('c48', '大歯車のてっぺん');
-  b.flat(12)
-    .turntableRise(1.4, 10)
-    .flat(6)
+  const b = B('c48', 'からくりコースター');
+  b.flat(14, { say: '工房のレールを走りぬけよう！\n大きく傾けて加速' })
     .pistonRun(1)
     .flat(6, { cp: true })
-    .shuttleGap(14, 2.5)
-    .flat(6)
+    .coasterRun({ gold: true })
+    .flat(6, { cp: true })
     .flipbeltRun(12)
-    .flat(8, { cp: true })
-    .springRise(3.6)
-    .flat(6)
+    .flat(5)
     .plateDoor({ gap: 1.5 })
-    .flat(6)
+    .flat(6, { cp: true })
+    .springRise(3.4)
+    .flat(8)
     .liftUp(5)
     .flat(8, { cp: true })
-    .goldNook()
+    .coasterRun({ k: 5, L: 22 })
     .flat(6, { cp: true })
-    .turntableRise(1.8, 10)
-    .flat(6)
-    .hammerRun({ period: 4.2, ph: 0.5 })
-    .flat(6, { cp: true })
-    .pistonRun(2, { gap: 8 })
+    .pistonRun(1, { period: 4, duty: 0.4 })
     .flat(5)
-    .fanRise(5.5)
+    .fanRise(5)
     .flat(8)
     .finish();
-  done(b, { gold: 148, silver: 226 });
+  done(b, { gold: 139, silver: 212 });
 }
 
 // ---- c49 ふりこ時計の間 ----
@@ -319,7 +313,11 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .bounceRise(5.5)
     .flat(6)
     .liftUp(4.5)
-    .flat(6)
+    .flat(24)
+    .springTurn(3.4)
+    .flat(16, { cp: true })
+    .liftTurn(5)
+    .flat(20, { cp: true })
     .hammerRun({ ph: 0.5 })
     .flat(6, { cp: true })
     .ferryGap(12, 2, { speed: 1.4, phase: 0.95 })
@@ -334,30 +332,24 @@ const done = (b, par) => { built.push({ b, course: b.build(par) }); };
     .flat(5)
     .pistonRun(1, { period: 4, duty: 0.4 })
     .flat(6, { cp: true })
-    .shuttleGap(14, 2)
-    .flat(6)
     .goldNook()
     .flat(6, { cp: true })
     .flipbeltRun(14, { period: 5, speed: 2 })
     .flat(5)
     .plateDoor({ gap: 1.8, pw: 1.8 })
     .flat(6)
-    .buoyRun(3)
-    .flat(6, { cp: true })
     .bounceRise(6.0)
-    .flat(6)
-    .rotorSweep()
-    .flat(6, { cp: true })
+    .flat(8, { cp: true })
+    .coasterRun({ k: 3 })
+    .flat(8, { cp: true })
     .springRise(3.4)
-    .flat(6)
-    .pistonRun(1, { period: 4, duty: 0.4 })
     .flat(6, { cp: true })
     .plateDoor({ gap: 2.0, pw: 1.6 })
     .flat(6)
     .fanRise(5.5)
     .flat(6)
     .finish();
-  done(b, { gold: 251, silver: 384 });
+  done(b, { gold: 272, silver: 415 });
 }
 
 export const COURSES_W5 = built.map((o) => o.course);

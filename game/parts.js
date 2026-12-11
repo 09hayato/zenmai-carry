@@ -1,5 +1,5 @@
 // 仕掛けの実行時データ（当たり判定・危険物・動き・partState）
-import { stepAngular } from './physics.js?v=20261211c';
+import { stepAngular } from './physics.js?v=20261211d';
 
 const TAU = Math.PI * 2;
 const seg = (ax, ay, bx, by, owner, extra = {}) => ({ kind: 'seg', ax, ay, bx, by, r: 0, owner, ...extra });
@@ -16,7 +16,7 @@ function slab(x1, y1, x2, y2, owner, extra = {}) {
     if (uy > 0) { sx2 -= ux * r * uy; sy2 -= uy * r * uy; } else { sx1 += ux * r * -uy; sy1 += uy * r * -uy; }
   }
   const col = seg(sx1 + ox, sy1 + oy, sx2 + ox, sy2 + oy, owner, { r, ...extra });
-  col.ox = ox; col.oy = oy;
+  col.ox = ox; col.oy = oy; col.slab = { x1, y1, x2, y2, ux, uy, L };
   return col;
 }
 
@@ -535,3 +535,4 @@ export function createRuntime(part) {
   }
   return rt;
 }
+

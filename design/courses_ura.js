@@ -5,18 +5,18 @@
 //   liftHammer=リフトの先にハンマー / fanBelt=送風口の先がベルト / shuttleCrumble=シャトル→崩れる足場 / shuttleBuoy=シャトル→浮き台
 //   buoyHammer=浮き台の上にハンマー / currentBuoy=向かい潮の浮き台
 //   u4（空）：bounceUp=雲のトランポリン / hbounce=ハンマー越しの雲 / ferryHop・ferryDiag・ferryCrumble=自動往復足場
-import { buildCourse } from './modules.js?v=20261211c';
+import { buildCourse } from './modules.js?v=20261211d';
 
 export function makeUra() {
   const u1 = buildCourse('u1', '夜霧の時計塔', [
-    ['hbelt'], ['scrumble'], ['hspring'], ['hcrumble'], ['liftHammer'], ['fanBelt'], ['hbelt'], ['scrumble'], ['hspring'], ['hcrumble'], ['fanBelt'], ['liftHammer'],
+    ['hbelt'], ['scrumble'], ['hspring'], ['hcrumble'], ['zig', { risers: ['lift', 'spring', 'wind', 'lift'] }], ['fanBelt'], ['liftHammer'], ['coaster', {}], ['hbelt'], ['hspring'], ['hcrumble'], ['liftHammer'],
   ], { theme: 'forest_night', world: 1, goldAt: 6, par: { gold: 150, silver: 230 }, extra: { ura: true, needGold: 5 } });
   const u2 = buildCourse('u2', '嵐の航路', [
-    ['shuttleCrumble'], ['buoyHammer'], ['hcrumble'], ['currentBuoy'], ['hspring'], ['shuttleBuoy'], ['hbelt'], ['currentBuoy', { n: 4 }], ['liftHammer'], ['hcrumble'], ['shuttleCrumble', { span: 8 }], ['buoyHammer'],
+    ['shuttleCrumble'], ['buoyHammer'], ['hcrumble'], ['zig', { risers: ['lift', 'spring', 'bubble', 'lift'] }], ['currentBuoy'], ['hspring'], ['shuttleBuoy'], ['coaster', { legs: 1, waves: 3, amp: 4 }], ['hbelt'], ['currentBuoy', { n: 4 }], ['liftHammer'], ['shuttleCrumble', { span: 8 }],
   ], { theme: 'sea_storm', world: 2, goldAt: 5, par: { gold: 150, silver: 230 }, extra: { ura: true, needGold: 5 } });
   // u4：空の裏「星の雲海」（夜の空）。雲のトランポリンと自動往復足場を中心に、ハンマー・崩れる足場・ベルトを重ねた詰め込み
   const u4 = buildCourse('u4', '星の雲海', [
-    ['bounceUp'], ['ferryHop'], ['hbounce'], ['ferryDiag'], ['hcrumble'], ['bounceUp', { h: 4.4 }], ['ferryCrumble'], ['hbelt'], ['ferryHop', { span: 8 }], ['liftHammer'], ['hbounce'], ['ferryDiag', { span: 8, rise: 3 }],
+    ['bounceUp'], ['ferryHop'], ['hbounce'], ['zig', { risers: ['lift', 'spring', 'wind', 'lift'] }], ['hcrumble'], ['bounceUp', { h: 4.4 }], ['ferryCrumble'], ['coaster', {}], ['hbelt'], ['liftHammer'], ['hbounce'], ['ferryDiag', { span: 8, rise: 3 }],
   ], { theme: 'sky_night', world: 4, goldAt: 6, par: { gold: 150, silver: 230 }, extra: { ura: true, needGold: 5 } });
   return [u1, u2, u4];
 }

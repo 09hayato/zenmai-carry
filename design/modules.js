@@ -2,10 +2,37 @@
 // モジュールは「左から来た床の続き」から始まるローカル座標（始点 (0,0)）の仕掛けのまとまりで、
 // 終点は (len, dy)（次のモジュールの始点の床がここに続く）。どれも自動操縦で通過確認ずみ（tools/sim/scripts_w2.mjs に bot）。
 // 並べ方：buildCourse(id, name, [['springUp', {h:3.1}], ['shuttleHop'], ...], { sign:'…', par:{…} })
-import { arc, G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry, ablift, magnet } from './course_kit.js?v=20261211c';
+import { arc, G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry, ablift, magnet, tiltzone } from './course_kit.js?v=20261211d';
 
 const fl = (x1, y1, x2, y2, n = 0) => [G(x1, y1, x2, y2), ...(n ? bolts(x1, y1, x2, y2, n) : [])];
 
+
+// ===== v7 塔（ジグザグ）と ジェットコースター =====
+// zig：幅 T のなかを右→左→右…と折り返しながら、1段 H ずつ上る塔。risers は各段の上り口（段数 n=risers.length は偶数。出口は右上）
+//  上り口の種類：ferry(自動の昇降台) / lift(A) / ablift(A+B) / spring(B) / bounce / wind(送風口) / bubble(泡の海流)。上り口は奇数段が右端・偶数段が左端
+const RISER_W = { ferry: 3.4, lift: 3.4, ablift: 3.2, spring: 2.2, bounce: 2.4, wind: 4.2, bubble: 4.2 };
+export function zigGeom({ risers = ['lift', 'spring'], H = 4, T = 16 } = {}) {
+  const n = risers.length, st = [];
+  let entry = 0;
+  for (let s = 0; s <= n; s++) {
+    const right = s % 2 === 0, y = s * H, g = { s, right, y, entry };
+    if (s < n) {
+      const kind = risers[s], w = RISER_W[kind], xo = right ? T : 0, xi = right ? T - w : w;
+      Object.assign(g, { kind, w, xo, xi, xc: right ? T - w / 2 : w / 2, far: xi });
+      // 次の段の入り口：lift/ablift は内側の端、spring/bounce は内側へ 0.2、wind/bubble は風の柱へ 0.9 かぶせる
+      const ins = right ? -1 : 1;   // 内側の向き
+      g.nextEntry = kind === 'lift' || kind === 'ablift' || kind === 'ferry' ? xi : kind === 'wind' || kind === 'bubble' ? xi - ins * 0.9 : xi + ins * 0.2;
+      // 風の柱では上の床が柱にかぶる（0.9）ぶん、いまの段の終わりは内側の端のまま
+    } else g.far = T;
+    st.push(g); entry = g.nextEntry ?? 0;
+  }
+  return st;
+}
+
+export function coasterGeom({ legs = 3, L = 30, waves = 2, SL = 36 } = {}) {
+  const x0 = 9, xr = legs === 1 ? x0 + 4 + 16 * waves + 8 : x0 + L;
+  return { x0, xr, xe: xr + SL, len: xr + SL + 22 };
+}
 export const MODS = {
   // ゆるい谷（ボルトを拾いながら転がる）
   valley: ({ d = 1.2, len = 22, n = 5 } = {}) => {
@@ -195,6 +222,65 @@ export const MODS = {
     return { len: e + 9, dy: 0,
       parts: [G(0, 0, 5.2, 0), ferry(6.2, 0, 6.2 + span, 0, 2.4, 1.0, 1.0), crumble(e, 0, e + 1.2, 0), crumble(e + 1.2, 0, e + 2.4, 0), crumble(e + 2.4, 0, e + 3.6, 0), crumble(e + 3.6, 0, e + 4.8, 0),
         G(e + 4.8, 0, e + 9, 0), bolt(6.2 + span / 2, 1.4), ...bolts(e + 1, 0, e + 4, 0, 2), bolt(e + 6.5, 0)] };
+  },
+
+  // ===== v7 塔 =====
+  zig: (o = {}) => {
+    const { risers = ['lift', 'spring'], H = 4, T = 16 } = o, n = risers.length;
+    if (n % 2) throw new Error('zig: risers は偶数');
+    const sp = H > 3.5 ? 10.6 : 9.7, bp = H > 3.5 ? 16.5 : 14.5, parts = [];
+    const f2 = (v) => +v.toFixed(3);
+    for (const g of zigGeom(o)) {
+      const { y, right, entry, far } = g, lo = Math.min(entry, far), hi = Math.max(entry, far);
+      if (hi - lo > 0.3) parts.push(G(f2(lo), y, f2(hi), y));
+      const mid = (lo + hi) / 2, nb = hi - lo > 6 ? 3 : 2;
+      if (hi - lo > 3) parts.push(...bolts(f2(lo + 1), y, f2(hi - 1), y, nb));
+      if (g.s >= risers.length) continue;
+      const { kind, xo, xi, xc, w } = g, o2 = right ? 0.15 : -0.15;
+      if (kind === 'lift') parts.push(lift(f2(Math.min(xi, xo)), y, f2(Math.max(xi, xo)), y, 0, H, 1.6), W(f2(xo + o2), y, f2(y + H + 1.6)));
+      else if (kind === 'ferry') parts.push(ferry(f2(xc), y, f2(xc), y + H, w, 1.2, 2.5), W(f2(xo + o2), y, f2(y + H + 1.6)));
+      else if (kind === 'ablift') parts.push(ablift(f2(xc), y, f2(xc), y + H, w, 1.2), W(f2(xo + o2), y, f2(y + H + 1.6)));
+      else if (kind === 'spring') parts.push(spring(f2(xc), y, w, sp), W(f2(xo), y, f2(y + H + 0.2)), bolt(f2(xc), y + 2.0));
+      else if (kind === 'bounce') parts.push(bounce(f2(xc), y, w, bp), W(f2(xo), y, f2(y + H + 1.6)), bolt(f2(xc), y + 2.4));
+      else if (kind === 'wind') parts.push(fan(f2(xc), y, w, H + 1.8, 0, 11.5), W(f2(xo), y, f2(y + H)), bolt(f2(xc), y + 2.2), bolt(f2(xc), y + 4.0));
+      else if (kind === 'bubble') parts.push(current(f2(xc), y, w, H + 1.8, 0, 11.5), W(f2(xo), y, f2(y + H)), bolt(f2(xc), y + 2.2), bolt(f2(xc), y + 4.0));
+    }
+    return { len: T, dy: n * H, parts };
+  },
+
+  // ===== v7 ジェットコースター（c8 と同じ作り：上下の車輪のあいだにレールを通す。区間だけ傾き 90°）=====
+  // legs=3：右へ → ヘアピン（さかさ）→ 左へ → ヘアピン → 右へ → 長い下り。legs=1：波うつレール（waves 回の山と谷）→ 下り。
+  // 入口の床で 6m 以上助走（tiltzone の前 6m でなめらかに傾きの最大角が上がる）。出口の床 22m でブレーキ
+  coaster: ({ legs = 3, L = 30, waves = 2, amp = 3, SL = 36 } = {}) => {
+    const { x0, xr, xe } = coasterGeom({ legs, L, waves, SL }), R = 3, y1 = 1.1, parts = [G(0, 0, 14, 0), ...bolts(2, 0, 7, 0, 2)];
+    const rail = [G(x0, 1.0, x0 + 4, y1)];
+    const bo = [];
+    const hy = (k) => +(y1 + k * R - 0.6).toFixed(2);      // 車の中心（レールの 0.6 下）
+    if (legs === 3) {
+      rail.push(G(x0 + 4, y1, xr, y1), ...arc(xr, y1 + R, R, -90, 90),
+        G(xr, y1 + 2 * R, x0, y1 + 2 * R), ...arc(x0, y1 + 3 * R, R, 270, 90, -5),
+        G(x0, y1 + 4 * R, xr, y1 + 4 * R), G(xr, y1 + 4 * R, xr + SL, y1));
+      for (let x = x0 + 8; x <= xr - 4; x += 7) bo.push(bolt(x, 0.8));
+      for (let x = xr - 4; x >= x0 + 4; x -= 7) bo.push(bolt(x, +(y1 + 2 * R + 0.4).toFixed(2)));
+      for (let x = x0 + 4; x <= xr - 4; x += 7) bo.push(bolt(x, hy(4)));
+    } else {
+      // 波うつレール：なめらかな山と谷（なみ長 16m、高さ amp）を waves 回。（ループは、レールが自分の車体をつらぬくので置かない）
+      let x = x0 + 4;
+      for (let i = 0; i < waves; i++) {
+        const n = 16;
+        for (let k = 0; k < n; k++) {
+          const xa = x + k, xb = x + k + 1, ya = y1 + amp * (1 - Math.cos(2 * Math.PI * k / n)) / 2, yb = y1 + amp * (1 - Math.cos(2 * Math.PI * (k + 1) / n)) / 2;
+          rail.push(G(+xa.toFixed(3), +ya.toFixed(3), +xb.toFixed(3), +yb.toFixed(3)));
+        }
+        bo.push(bolt(x + 8, +(y1 + amp - 0.6).toFixed(2)), bolt(x + 3, +(y1 + amp * 0.15 - 0.4).toFixed(2)));
+        x += n;
+      }
+      if (xr > x) rail.push(G(x, y1, xr, y1));
+      for (let bx = x + 6; bx < xr - 2; bx += 7) bo.push(bolt(bx, 0.8));
+      rail.push(G(Math.max(x, xr), y1, Math.max(x, xr) + SL, y1));
+    }
+    parts.push(...rail, ...bo, G(xe - 3, 0, xe + 22, 0), tiltzone(x0, xe, 90));
+    return { len: xe + 22, dy: 0, parts, _coaster: { x0, xe } };
   },
 
   // ===== v6 砂漠（c51〜c60）：A+B を同時に押すギミック =====

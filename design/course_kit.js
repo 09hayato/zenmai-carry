@@ -72,3 +72,5 @@ export const flipbelt = (x1, y1, x2, y2, speed = 1.8, period = 4, phase = 0) => 
 export const ablift = (x1, y1, x2, y2, w = 2.4, speed = 1.2) => ({ type: 'ablift', x1, y1, x2, y2, w, speed });
 // magnet：A+B を両方押している間、車輪が吸いつく足場。girder と同じ線分（上面、厚みは進行方向の右手側）
 export const magnet = (x1, y1, x2, y2) => ({ type: 'magnet', x1, y1, x2, y2 });
+// ---- v7 傾きの最大角の区間（書式は spec.md 15.1）。x が x1〜x2 の間だけ maxTilt、前後6mでなめらかに変わる。見た目なし
+export const tiltzone = (x1, x2, maxTilt = 90) => ({ type: 'tiltzone', x1, x2, maxTilt });
