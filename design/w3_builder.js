@@ -2,7 +2,7 @@
 // 左から右（d=+1）／右から左（d=-1）へカーソルを進めながら、足場・仕掛けを置く。
 // 置くと同時に、その区間を自動操縦で通るための手順（plan）も作る（tools/sim/scripts_w3.mjs が使う）。
 // 各セグメントの寸法は courses.js 冒頭のコメントと、c1〜c10 で自動操縦クリア済みの形に合わせてある。
-import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, shuttle, ice, gust, turntable, buoy, current, bounce, ferry, piston, plate, door, flipbelt, ablift, magnet, arc } from './course_kit.js?v=20261211d';
+import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, shuttle, ice, gust, turntable, buoy, current, bounce, ferry, piston, plate, door, flipbelt, ablift, magnet, arc } from './course_kit.js?v=20261216a';
 
 const f2 = (v) => +v.toFixed(3);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));

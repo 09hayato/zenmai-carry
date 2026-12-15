@@ -1,6 +1,6 @@
 // design/courses_w6.js — ワールド6「砂漠」c51〜c60。modules.js の部品を並べて作る（bot は tools/sim/scripts_w2*.mjs）
 // c51 で ABリフト（A と B を同時に押す）が初登場。c55 以降は磁石レール。c60 は世界6の腕試し（通常の約2倍）。
-import { buildCourse } from './modules.js?v=20261211d';
+import { buildCourse } from './modules.js?v=20261216a';
 
 const S = (id, name, seq, o) => buildCourse(id, name, seq, { theme: 'desert', world: 6, ...o });
 
