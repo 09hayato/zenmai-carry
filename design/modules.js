@@ -2,7 +2,7 @@
 // モジュールは「左から来た床の続き」から始まるローカル座標（始点 (0,0)）の仕掛けのまとまりで、
 // 終点は (len, dy)（次のモジュールの始点の床がここに続く）。どれも自動操縦で通過確認ずみ（tools/sim/scripts_w2.mjs に bot）。
 // 並べ方：buildCourse(id, name, [['springUp', {h:3.1}], ['shuttleHop'], ...], { sign:'…', par:{…} })
-import { arc, G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry, ablift, magnet, tiltzone } from './course_kit.js?v=20261216a';
+import { arc, G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry, ablift, magnet, tiltzone } from './course_kit.js?v=20261216b';
 
 const fl = (x1, y1, x2, y2, n = 0) => [G(x1, y1, x2, y2), ...(n ? bolts(x1, y1, x2, y2, n) : [])];
 

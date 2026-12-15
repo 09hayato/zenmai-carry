@@ -1,11 +1,11 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, unstick, BREAK_SPEED } from './physics.js?v=20261216a';
-import { createRuntime } from './parts.js?v=20261216a';
-import { createInput } from './input.js?v=20261216a';
-import { createSfx } from './sfx.js?v=20261216a';
-import { zonesOf, baseMax, targetMax, slewMax, physAngle } from './tiltzone.js?v=20261216a';
-import { save } from './save.js?v=20261216a';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, unstick, BREAK_SPEED } from './physics.js?v=20261216b';
+import { createRuntime } from './parts.js?v=20261216b';
+import { createInput } from './input.js?v=20261216b';
+import { createSfx } from './sfx.js?v=20261216b';
+import { zonesOf, baseMax, targetMax, slewMax, physAngle } from './tiltzone.js?v=20261216b';
+import { save } from './save.js?v=20261216b';
 
 const STEP = 1 / 120;
 const G = 9.8;

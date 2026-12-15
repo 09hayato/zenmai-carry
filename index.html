@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-title" content="ゼンマイ">
 <meta name="theme-color" content="#12303a">
-<link rel="stylesheet" href="ui/ui.css?v=20261216a">
+<link rel="stylesheet" href="ui/ui.css?v=20261216b">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #12303a; touch-action: none; overscroll-behavior: none; }
   #stage { position: fixed; inset: 0; overflow: hidden; }
@@ -41,7 +41,7 @@ const boot = document.getElementById('boot');
 window.addEventListener('error', e => { err.textContent += e.message + '\n'; });
 try {
   // キャッシュ対策：更新のたびに V を上げる（ホーム画面に追加したアプリは古いファイルを長く保持するため）
-  const V = '20261216a';
+  const V = '20261216b';
   const THREE = await import('three');
   const models = await import('./design/models.js?v=' + V);
   const coursesMod = await import('./design/courses.js?v=' + V);   // COURSES と COURSES_URA（裏ステージ）を持つモジュール
@@ -53,6 +53,30 @@ try {
   Object.assign(handlers, game.handlers);
   window.game = game;
   boot.classList.add('gone');
+  // ---- 更新の確認：version.json（公開のたびに V と同じ値にする）が今の V と違えば、スタート画面に「更新する」ボタンを出す ----
+  let updBtn = null;
+  const checkUpdate = async () => {
+    try {
+      const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+      const j = await r.json();
+      if (!j.v || j.v === V || updBtn) return;
+      const title = document.querySelector('.zc-title'); if (!title) return;
+      updBtn = document.createElement('button');
+      updBtn.className = 'zc-btn small zc-upd';
+      updBtn.textContent = '新しい版があります（ver. ' + j.v + '）　更新する';
+      updBtn.style.cssText = 'position:relative;z-index:2;background:#ffc56b;';
+      updBtn.addEventListener('click', async () => {
+        updBtn.disabled = true; updBtn.textContent = '更新しています…';
+        try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch (e) { /* 無視 */ }
+        try { await fetch('index.html?t=' + Date.now(), { cache: 'reload' }); } catch (e) { /* 無視 */ }
+        const u = new URL(location.href); u.searchParams.set('u', j.v); location.replace(u.toString());
+      });
+      const btns = title.querySelector('.zc-btns');
+      if (btns) btns.before(updBtn); else title.appendChild(updBtn);
+    } catch (e) { /* オフラインなどは無視 */ }
+  };
+  checkUpdate();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
 } catch (e) {
   document.getElementById('boot-msg').textContent = '読み込みに失敗しました。ページを再読み込みしてください。';
   err.textContent += (e.stack || e) + '\n'; console.error(e);

@@ -9,8 +9,8 @@
 // partState（ゲーム本体の取り決め）：{ t, offset:{x,y}, angle, open, press, shake, fallen, active, collected }
 //   update(dt) を partState なしで呼ぶと、プレビュー用に自分で動く（デモ動作）。
 
-import { getSkin } from './skins.js?v=20261216a';
-import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261216a';   // UI と共通のフェルト＋縫い目（canvas 生成）
+import { getSkin } from './skins.js?v=20261216b';
+import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261216b';   // UI と共通のフェルト＋縫い目（canvas 生成）
 
 
 // ---------------- パレット（Blender 版と同じ色） ----------------
