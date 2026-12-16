@@ -23,6 +23,10 @@ const WORLDS = {
   4: { name: '空', theme: 'sky', col: '#5aa8d8' },
   5: { name: '工房', theme: 'workshop', col: '#b0643a' },
   6: { name: '砂漠', theme: 'desert', col: '#d29a4a' },
+  7: { name: '火山', theme: 'volcano', col: '#c2452d' },
+  8: { name: '遊園地', theme: 'carnival', col: '#d8508a' },
+  9: { name: 'ワールド9', theme: 'forest', col: '#6f9a5a' },
+  10: { name: 'ワールド10', theme: 'forest', col: '#6f9a5a' },
 };
 
 const SAVE_KEY = 'zenmai.v1.settings';
@@ -171,7 +175,7 @@ export function initUI(root, handlers = {}, opts = {}) {
   }
   let curWorld = null;
   const worldOf = c => c.world ?? 1;
-  const isSpecial = (c, i) => !c.ura && c.special === true || /^c(10|20|30|40|50|60)$/.test(c.id) || (c.special == null && (i + 1) % 10 === 0 && courses.length >= 10);
+  const isSpecial = (c, i) => !c.ura && c.special === true || /^c[1-9]\d*0$/.test(c.id) || (c.special == null && (i + 1) % 10 === 0 && courses.length >= 10);
   const worldNums = () => [...new Set(courses.map(worldOf))].sort((a, b) => a - b);
   const worldUnlocked = w => courses.some(c => worldOf(c) === w && c.unlocked);
   const sceneCache = {};
@@ -199,6 +203,7 @@ export function initUI(root, handlers = {}, opts = {}) {
       const norm = got.filter(c => !c.ura), done = norm.filter(c => c.best && c.best.time != null).length;
       return `<button class="zc-tab ${w === curWorld ? 'on' : ''} ${un ? '' : 'locked'}" data-act="world" data-w="${w}" style="--wc:${W(w).col}">${un ? '' : `<span class="lk">${ICON.lock}</span>`}<span class="wn">${w}</span><span class="wt">${esc(W(w).name)}</span><span class="wp">${un ? `${done}/${norm.length}` : ''}</span></button>`;
     }).join('');
+    { const tb = $('.zc-tabs'), cen = () => { const on = tb.querySelector('.zc-tab.on'); if (on && tb.scrollWidth > tb.clientWidth) tb.scrollLeft = on.offsetLeft + on.offsetWidth / 2 - tb.clientWidth / 2 - (on.offsetParent === tb ? 0 : tb.offsetLeft); }; cen(); requestAnimationFrame(cen); setTimeout(cen, 300); }
     el.dataset.world = curWorld; $('[data-s=select]').dataset.world = curWorld;
     applyWorldScene();
     $('.zc-cards').innerHTML = courses.map((c, i) => ({ c, i })).filter(({ c }) => worldOf(c) === curWorld).map(({ c, i }) => {
@@ -725,7 +730,7 @@ function courseArt(i) {
 }
 
 function uraArt(world) {
-  const col = { 1: ['#1f3b34', '#2f5a46'], 2: ['#1b2f48', '#2a4a6a'], 3: ['#1b2145', '#34407a'], 4: ['#1b2f5a', '#3a5a9a'], 5: ['#2a1a10', '#4a2a1a'], 6: ['#5a2e14', '#8a4a20'] }[world] || ['#1b2145', '#34407a'];
+  const col = { 1: ['#1f3b34', '#2f5a46'], 2: ['#1b2f48', '#2a4a6a'], 3: ['#1b2145', '#34407a'], 4: ['#1b2f5a', '#3a5a9a'], 5: ['#2a1a10', '#4a2a1a'], 6: ['#5a2e14', '#8a4a20'], 7: ['#2a0e0a', '#7a2410'], 8: ['#2a1450', '#6a2a8a'] }[world] || ['#1b2145', '#34407a'];
   return `<svg viewBox="0 0 150 60" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="ua${world}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col[0]}"/><stop offset="1" stop-color="${col[1]}"/></linearGradient></defs>
     <rect width="150" height="60" fill="url(#ua${world})"/><circle cx="118" cy="16" r="9" fill="#f7eed9"/><circle cx="122" cy="13" r="8" fill="${col[0]}"/>
     <g fill="#f7eed9" opacity=".8"><circle cx="20" cy="12" r="1"/><circle cx="52" cy="22" r="1.2"/><circle cx="84" cy="9" r="1"/><circle cx="104" cy="30" r="1"/><circle cx="34" cy="34" r=".8"/></g>
@@ -753,7 +758,7 @@ function skinSVG(colors) {
     <circle cx="36.5" cy="17" r="1.8" fill="#3f2616"/><circle cx="43.5" cy="17" r="1.8" fill="#3f2616"/><line x1="40" y1="7" x2="40" y2="2" stroke="#3f2616" stroke-width="2"/><circle cx="40" cy="2" r="2" fill="#ffc56b" stroke="#3f2616" stroke-width="1"/></svg>`;
 }
 function miniArt(world, i, special) {
-  const bg = { 1: ['#7fae6a', '#5b8a52'], 2: ['#7fcad6', '#3a8ea4'], 3: ['#9fb0dc', '#5568a0'], 4: ['#bfe0f4', '#f4b996'], 5: ['#6b4428', '#3f2a20'], 6: ['#f2c27a', '#d29a4a'] }[world] || ['#7fae6a', '#5b8a52'];
+  const bg = { 1: ['#7fae6a', '#5b8a52'], 2: ['#7fcad6', '#3a8ea4'], 3: ['#9fb0dc', '#5568a0'], 4: ['#bfe0f4', '#f4b996'], 5: ['#6b4428', '#3f2a20'], 6: ['#f2c27a', '#d29a4a'], 7: ['#e0764a', '#5a2a22'], 8: ['#f4a8c8', '#c84a8a'] }[world] || ['#7fae6a', '#5b8a52'];
   const gid = 'ma' + world + '_' + i;
   const r = ((i * 7919) % 100) / 100; // コースごとに足場の形を少し変える
   const y1 = 38 + r * 14, y2 = 48 - r * 12;

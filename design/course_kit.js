@@ -74,3 +74,12 @@ export const ablift = (x1, y1, x2, y2, w = 2.4, speed = 1.2) => ({ type: 'ablift
 export const magnet = (x1, y1, x2, y2) => ({ type: 'magnet', x1, y1, x2, y2 });
 // ---- v7 傾きの最大角の区間（書式は spec.md 15.1）。x が x1〜x2 の間だけ maxTilt、前後6mでなめらかに変わる。見た目なし
 export const tiltzone = (x1, x2, maxTilt = 90) => ({ type: 'tiltzone', x1, x2, maxTilt });
+// ---- v8 火山・遊園地（書式は spec.md 16.2）----
+// geyser：(x,y)=口の中心（床の上面）。period 秒ごとに予告 0.8 秒→噴出 dur 秒。h=噴きあがる高さ、power=上向きの加速度
+export const geyser = (x, y, w = 1.8, h = 7, period = 6, phase = 0, power = 18, dur = 1.5) => ({ type: 'geyser', x, y, w, h, power, period, dur, phase });
+// lava：x1〜x2 の表面（y を中心に amp、period 秒で上下）より下が危険
+export const lava = (x1, x2, y, amp = 1.5, period = 12, phase = 0) => ({ type: 'lava', x1, x2, y, amp, period, phase });
+// wheel：観覧車。中心 (x,y)、半径 r、ゴンドラ n 個（常に水平な足場、幅 w）、speed=度/秒（正＝反時計回り）
+export const wheel = (x, y, r = 6, n = 6, speed = 12, phase = 0, w = 2.4) => ({ type: 'wheel', x, y, r, n, w, speed, phase });
+// cannon：(x,y)=砲口の床の上面。台車が入ると止まり B で発射。angle=度（水平から反時計回り）、power=初速
+export const cannon = (x, y, angle = 60, power = 14) => ({ type: 'cannon', x, y, angle, power, key: 'B' });

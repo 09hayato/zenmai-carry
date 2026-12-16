@@ -2,7 +2,7 @@
 // モジュールは「左から来た床の続き」から始まるローカル座標（始点 (0,0)）の仕掛けのまとまりで、
 // 終点は (len, dy)（次のモジュールの始点の床がここに続く）。どれも自動操縦で通過確認ずみ（tools/sim/scripts_w2.mjs に bot）。
 // 並べ方：buildCourse(id, name, [['springUp', {h:3.1}], ['shuttleHop'], ...], { sign:'…', par:{…} })
-import { arc, G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry, ablift, magnet, tiltzone } from './course_kit.js?v=20261216b';
+import { arc, G, W, lift, spring, seesaw, belt, crumble, hammer, cp, goal, sign, bolt, gold, bolts, shuttle, buoy, current, fan, bounce, ferry, ablift, magnet, tiltzone, geyser, lava } from './course_kit.js?v=20261216c';
 
 const fl = (x1, y1, x2, y2, n = 0) => [G(x1, y1, x2, y2), ...(n ? bolts(x1, y1, x2, y2, n) : [])];
 
@@ -10,7 +10,7 @@ const fl = (x1, y1, x2, y2, n = 0) => [G(x1, y1, x2, y2), ...(n ? bolts(x1, y1, 
 // ===== v7 塔（ジグザグ）と ジェットコースター =====
 // zig：幅 T のなかを右→左→右…と折り返しながら、1段 H ずつ上る塔。risers は各段の上り口（段数 n=risers.length は偶数。出口は右上）
 //  上り口の種類：ferry(自動の昇降台) / lift(A) / ablift(A+B) / spring(B) / bounce / wind(送風口) / bubble(泡の海流)。上り口は奇数段が右端・偶数段が左端
-const RISER_W = { ferry: 3.4, lift: 3.4, ablift: 3.2, spring: 2.2, bounce: 2.4, wind: 4.2, bubble: 4.2 };
+const RISER_W = { geyser: 2.6, ferry: 3.4, lift: 3.4, ablift: 3.2, spring: 2.2, bounce: 2.4, wind: 4.2, bubble: 4.2 };
 export function zigGeom({ risers = ['lift', 'spring'], H = 4, T = 16 } = {}) {
   const n = risers.length, st = [];
   let entry = 0;
@@ -18,10 +18,10 @@ export function zigGeom({ risers = ['lift', 'spring'], H = 4, T = 16 } = {}) {
     const right = s % 2 === 0, y = s * H, g = { s, right, y, entry };
     if (s < n) {
       const kind = risers[s], w = RISER_W[kind], xo = right ? T : 0, xi = right ? T - w : w;
-      Object.assign(g, { kind, w, xo, xi, xc: right ? T - w / 2 : w / 2, far: xi });
+      Object.assign(g, { kind, w, xo, xi, xc: right ? T - w / 2 : w / 2, far: kind === 'geyser' ? xo : xi });
       // 次の段の入り口：lift/ablift は内側の端、spring/bounce は内側へ 0.2、wind/bubble は風の柱へ 0.9 かぶせる
       const ins = right ? -1 : 1;   // 内側の向き
-      g.nextEntry = kind === 'lift' || kind === 'ablift' || kind === 'ferry' ? xi : kind === 'wind' || kind === 'bubble' ? xi - ins * 0.9 : xi + ins * 0.2;
+      g.nextEntry = kind === 'lift' || kind === 'ablift' || kind === 'ferry' || kind === 'geyser' ? xi : kind === 'wind' || kind === 'bubble' ? xi - ins * 0.9 : xi + ins * 0.2;
       // 風の柱では上の床が柱にかぶる（0.9）ぶん、いまの段の終わりは内側の端のまま
     } else g.far = T;
     st.push(g); entry = g.nextEntry ?? 0;
@@ -238,6 +238,7 @@ export const MODS = {
       if (g.s >= risers.length) continue;
       const { kind, xo, xi, xc, w } = g, o2 = right ? 0.15 : -0.15;
       if (kind === 'lift') parts.push(lift(f2(Math.min(xi, xo)), y, f2(Math.max(xi, xo)), y, 0, H, 1.6), W(f2(xo + o2), y, f2(y + H + 1.6)));
+      else if (kind === 'geyser') parts.push(geyser(f2(xo + (right ? -1.3 : 1.3)), y, 1.8, H + 4, 7, (g.s % 3) / 3, 12.8, 1.6), W(f2(xo), y, f2(y + H + 0.2)), bolt(f2(xo + (right ? -1.3 : 1.3)), y + 2.2));
       else if (kind === 'ferry') parts.push(ferry(f2(xc), y, f2(xc), y + H, w, 1.2, 2.5), W(f2(xo + o2), y, f2(y + H + 1.6)));
       else if (kind === 'ablift') parts.push(ablift(f2(xc), y, f2(xc), y + H, w, 1.2), W(f2(xo + o2), y, f2(y + H + 1.6)));
       else if (kind === 'spring') parts.push(spring(f2(xc), y, w, sp), W(f2(xo), y, f2(y + H + 0.2)), bolt(f2(xc), y + 2.0));
@@ -282,6 +283,23 @@ export const MODS = {
     parts.push(...rail, ...bo, G(xe - 3, 0, xe + 22, 0), tiltzone(x0, xe, 90));
     return { len: xe + 22, dy: 0, parts, _coaster: { x0, xe } };
   },
+
+  // ===== v8 火山（c61〜c70）=====
+  // 間欠泉で段の上へ：噴き出し口の上で噴出を待ち、吹き上げられて右の段へ。P=噴出の周期、power は段の高さ H にあわせる
+  geyserUp: ({ H = 4, period = 7, power = 9.8 + (-1.28 + Math.sqrt(1.64 + 0.5224 * (H + 1))) / 0.2612 } = {}) => ({
+    len: 15.4, dy: H,
+    parts: [G(0, 0, 9, 0), geyser(6.4, 0, 1.8, H + 4, period, 0, power, 1.6), W(8.3, 0, H + 0.2), G(8.3, H, 15.4, H), ...bolts(1.5, 0, 5, 0, 2), bolt(6.4, H * 0.55), ...bolts(10.5, H, 14.5, H, 2)],
+  }),
+  // 溶岩の上の床：溶岩の海が周期的に床の高さまで上がってくる。引いた間に走りぬける（lv=海面の中心、amp=振れ幅）
+  lavaRun: ({ len = 12, period = 11, amp = 1.2, base = -0.2 } = {}) => ({
+    len: len + 8, dy: 0,
+    parts: [G(0, 0, 4, 0), G(4, 0, len + 4, 0), lava(7, len + 1, base, amp, period, 0), G(len + 4, 0, len + 8, 0), ...bolts(6, 0, len + 2, 0, 3)],
+  }),
+  // 溶岩の上の崩れる足場：渡るうちに足場が落ち、海面が上下する
+  lavaCrumble: ({ n = 4, period = 11, amp = 1.2, base = -0.2 } = {}) => ({
+    len: 5 + n * 1.2 + 5, dy: 0,
+    parts: [G(0, 0, 5, 0), ...Array.from({ length: n }, (_, i) => crumble(5 + i * 1.2, 0, 5 + (i + 1) * 1.2, 0)), G(5 + n * 1.2, 0, 10 + n * 1.2, 0), lava(7, 3 + n * 1.2, base, amp, period, 0), ...bolts(1, 0, 4, 0, 2), ...bolts(5.6, 0, 4.4 + n * 1.2, 0, 2)],
+  }),
 
   // ===== v6 砂漠（c51〜c60）：A+B を同時に押すギミック =====
   // ABリフトで谷をわたる（A と B を両方押している間だけ進む。片方を離すと始点へ戻る）

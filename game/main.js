@@ -1,11 +1,11 @@
 // ゼンマイ・キャリー ゲーム本体
 // startGame({ canvas, ui, models, courses, THREE }) → { handlers, debug }
-import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, unstick, BREAK_SPEED } from './physics.js?v=20261216b';
-import { createRuntime } from './parts.js?v=20261216b';
-import { createInput } from './input.js?v=20261216b';
-import { createSfx } from './sfx.js?v=20261216b';
-import { zonesOf, baseMax, targetMax, slewMax, physAngle } from './tiltzone.js?v=20261216b';
-import { save } from './save.js?v=20261216b';
+import { createCartBody, cartOrigin, stepCart, hitsHazard, circleWorld, unstick, breakExempt, BREAK_SPEED } from './physics.js?v=20261216c';
+import { createRuntime } from './parts.js?v=20261216c';
+import { createInput } from './input.js?v=20261216c';
+import { createSfx } from './sfx.js?v=20261216c';
+import { zonesOf, baseMax, targetMax, slewMax, physAngle } from './tiltzone.js?v=20261216c';
+import { save } from './save.js?v=20261216c';
 
 const STEP = 1 / 120;
 const G = 9.8;
@@ -58,7 +58,7 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
     if (L.rim && N.rim) { L.rim.color.copy(N.rim.color); L.rim.intensity = N.rim.intensity; }
     // デザイン側が theme の分岐を持たない場合の保険（既定の色のままなら sky / workshop の色にする）
     const isDefault = N.hemi && N.hemi.color.getHexString() === 'bfe8e6';
-    const T = { sky: { h: ['#cfe9ff', '#8fb4d8', 1.8], k: ['#fff3d6', 2.1] }, workshop: { h: ['#ffd9a8', '#3a2616', 1.1], k: ['#ffb870', 1.6] }, desert: { h: ['#ffe2b8', '#6a4a2a', 1.7], k: ['#ffd49a', 2.1] }, desert_storm: { h: ['#d9a46a', '#3a2412', 1.0], k: ['#e8a860', 1.2], r: ['#ff9a5a', 0.5] }, sky_night: { h: ['#9fb2e8', '#2c2a3a', 1.15], k: ['#d8e0ff', 1.5] }, workshop_dark: { h: ['#c98a5a', '#1f1410', 0.85], k: ['#ff9a50', 1.1], r: ['#ff6a4a', 0.55] } }[theme];
+    const T = { volcano: { h: ['#ffc09a', '#3a1a10', 1.4], k: ['#ffa060', 1.9] }, volcano_night: { h: ['#b05a40', '#200a08', 0.9], k: ['#ff6a3a', 1.2], r: ['#ff4a2a', 0.7] }, carnival: { h: ['#ffe6f0', '#6a4a60', 1.7], k: ['#fff0c8', 2.1] }, carnival_night: { h: ['#7a70c8', '#1c1430', 1.0], k: ['#d8c8ff', 1.3], r: ['#ff80c0', 0.8] }, sky: { h: ['#cfe9ff', '#8fb4d8', 1.8], k: ['#fff3d6', 2.1] }, workshop: { h: ['#ffd9a8', '#3a2616', 1.1], k: ['#ffb870', 1.6] }, desert: { h: ['#ffe2b8', '#6a4a2a', 1.7], k: ['#ffd49a', 2.1] }, desert_storm: { h: ['#d9a46a', '#3a2412', 1.0], k: ['#e8a860', 1.2], r: ['#ff9a5a', 0.5] }, sky_night: { h: ['#9fb2e8', '#2c2a3a', 1.15], k: ['#d8e0ff', 1.5] }, workshop_dark: { h: ['#c98a5a', '#1f1410', 0.85], k: ['#ff9a50', 1.1], r: ['#ff6a4a', 0.55] } }[theme];
     if (T && isDefault && hemi) {
       hemi.color.set(T.h[0]); hemi.groundColor.set(T.h[1]); hemi.intensity = T.h[2];
       sun.color.set(T.k[0]); sun.intensity = T.k[1];
@@ -282,7 +282,7 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
     if (ui.setButtonLabels) {
       const has = (t) => course.parts.some(p => p.type === t);
       const A = [has('lift') && 'リフト', has('gate') && '門', has('shuttle') && '左右へ'].filter(Boolean);
-      const B = [has('launcher') && 'バネ', has('turntable') && '回転'].filter(Boolean);
+      const B = [has('launcher') && 'バネ', has('turntable') && '回転', has('cannon') && '発射'].filter(Boolean);
       ui.setButtonLabels({ a: A.length ? A.join('・') : 'リフト・門', b: B.length ? B.join('・') : 'バネ' });
     }
     G_.zones = zonesOf(course);
@@ -304,8 +304,9 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
   }
 
   function respawn() {
-    for (const p of G_.parts) if (p.rt.type === 'crumble' || p.rt.type === 'launcher') p.rt.reset();
+    for (const p of G_.parts) if (p.rt.type === 'crumble' || p.rt.type === 'launcher' || p.rt.type === 'cannon') p.rt.reset();
     placeCart(G_.respawn.x, G_.respawn.y);
+    body.cannonFlight = false;
     updateTiltMax(0, true);
     safe(() => cartVis.reset());
     G_.state = 'play';
@@ -484,6 +485,7 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
     const r = stepCart(body, world, dt);
     G_.lastImpact = r.impact;
     if (unstick(body, r, input.tilt, dt)) sfx.play('spring');
+    const exempt = breakExempt(body, dt);
 
     // 崩れる足場：車輪が乗ったら作動
     for (const col of r.wheelCols) if (col.owner && col.owner.touch) col.owner.touch(ctx);
@@ -492,7 +494,7 @@ export async function startGame({ canvas, ui, models, courses, skins: skinsMod, 
     const og1 = cartOrigin(body);
     // 破損判定
     if (G_.grace <= 0) {
-      if (r.impact > BREAK_SPEED) return breakCart('impact');
+      if (r.impact > BREAK_SPEED && !exempt) return breakCart('impact');
       if (r.bodyHit) {
         const ux = -Math.sin(body.a), uy = Math.cos(body.a);
         const gl = Math.hypot(world.gx, world.gy);

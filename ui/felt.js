@@ -110,11 +110,17 @@ export const FELT_THEMES = {
   workshop: { sky: '#4a3228', ground: '#b0643a' },
   desert:   { sky: '#f4c58a', ground: '#e8c47a' },
   desert_storm: { sky: '#8a5a3a', ground: '#a8723c' },
+  volcano: { sky: '#e08a5a', ground: '#4a3030' },
+  volcano_night: { sky: '#2a1014', ground: '#3a1a18' },
+  carnival: { sky: '#8fd0f0', ground: '#f4a8c8' },
+  carnival_night: { sky: '#1a1440', ground: '#4a2a70' },
 };
 // theme: 'forest'（既定）| 'sea' | 'mountain'
 export function feltScene({ w = 1280, h = 720, seed = 5, theme = 'forest' } = {}) {
   if (theme === 'sky') return sceneSky(w, h, seed);
   if (theme === 'workshop') return sceneWorkshop(w, h, seed);
+  if (theme === 'volcano' || theme === 'volcano_night') return sceneVolcano(w, h, seed, theme === 'volcano_night');
+  if (theme === 'carnival' || theme === 'carnival_night') return sceneCarnival(w, h, seed, theme === 'carnival_night');
   if (theme === 'desert') return sceneDesert(w, h, seed, false);
   if (theme === 'desert_storm') return sceneDesert(w, h, seed, true);
   if (theme === 'sea') return sceneSea(w, h, seed);
@@ -342,5 +348,65 @@ function sceneDesert(w, h, seed, storm) {
   // 雲 / 砂ぼこり
   if (storm) { g.fillStyle = 'rgba(200,140,80,.28)'; for (let k = 0; k < 5; k++) g.fillRect(0, R(120 + k * 120), w, R(70)); g.strokeStyle = 'rgba(255,220,170,.5)'; g.lineWidth = 3; g.lineCap = 'round'; g.setLineDash([22, 14]); for (let k = 0; k < 9; k++) { const y = R(100 + r() * 540); g.beginPath(); g.moveTo(r() * w * 0.6, y); g.quadraticCurveTo(w * 0.5, y - R(20), w * (0.7 + r() * 0.3), y + R(10)); g.stroke(); } g.setLineDash([]); }
   else { cloudAt(g, w * 0.3, R(110), 0.9, R, seed + 80, '#fff4e0'); cloudAt(g, w * 0.6, R(70), 0.7, R, seed + 83, '#fff4e0'); }
+  return c;
+}
+
+// 火山：噴火する山、溶岩の川、黒い岩、煙。night=赤黒い空と強い溶岩の光
+function sceneVolcano(w, h, seed, night) {
+  const c = mk(w, h), g = c.getContext('2d'), r = rng(seed), R = v => v * h / 720;
+  shape(g, (q) => { q.beginPath(); q.rect(0, 0, w, h); }, night ? '#2a1014' : '#e08a5a', 'rgba(0,0,0,0)', seed + 99, { stitchEdge: false, fiber: 2 });
+  shape(g, (q) => { q.beginPath(); q.rect(0, h * 0.4, w, h); }, night ? '#4a1a1a' : '#f0b070', 'rgba(0,0,0,0)', seed + 98, { stitchEdge: false, fiber: 1.5 });
+  // 煙
+  [[w * 0.62, R(90), 1.8], [w * 0.7, R(40), 1.4], [w * 0.2, R(120), 1.1]].forEach(([cx, cy, sc], i) => cloudAt(g, cx, cy, sc, R, seed + 3 + i, night ? '#5a3a3a' : '#7a6a64'));
+  // 遠い山と噴火山
+  const rock = night ? ['#3a1a1a', '#2a1010', '#1a0a0a'] : ['#8a5a4a', '#6a4038', '#4a2a28'];
+  shape(g, (q) => { q.beginPath(); q.moveTo(-10, R(480)); q.lineTo(w * 0.12, R(330)); q.lineTo(w * 0.3, R(480)); q.closePath(); }, rock[0], night ? '#8a4030' : '#e8b898', seed + 4, { fiber: 0.5 });
+  const vx = w * 0.64, vb = R(500);
+  shape(g, (q) => { q.beginPath(); q.moveTo(vx - R(300), vb); q.lineTo(vx - R(55), R(250)); q.lineTo(vx + R(55), R(250)); q.lineTo(vx + R(300), vb); q.closePath(); }, rock[1], night ? '#a05030' : '#e8b898', seed + 5, { fiber: 0.5 });
+  shape(g, (q) => { q.beginPath(); q.moveTo(vx - R(55), R(250)); q.lineTo(vx - R(30), R(268)); q.lineTo(vx, R(256)); q.lineTo(vx + R(30), R(268)); q.lineTo(vx + R(55), R(250)); q.closePath(); }, '#ff7a2a', '#ffe08a', seed + 6, { fiber: 0.2 });
+  // 溶岩の流れ
+  shape(g, (q) => { q.beginPath(); q.moveTo(vx - R(24), R(262)); q.quadraticCurveTo(vx - R(70), R(360), vx - R(40), vb); q.lineTo(vx - R(4), vb); q.quadraticCurveTo(vx - R(30), R(360), vx - R(6), R(262)); q.closePath(); }, '#ff6a20', '#ffe08a', seed + 7, { fiber: 0.2 });
+  // 噴き上がる火の粒
+  g.fillStyle = night ? '#ffb060' : '#ff8a3a';
+  for (let k = 0; k < 16; k++) { const x = vx + (r() - 0.5) * R(160), y = R(120 + r() * 120); g.beginPath(); g.arc(x, y, R(3 + r() * 4), 0, 7); g.fill(); }
+  if (night) { const gr = g.createRadialGradient(vx, R(260), 0, vx, R(260), R(380)); gr.addColorStop(0, 'rgba(255,120,50,.5)'); gr.addColorStop(1, 'rgba(255,120,50,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }
+  // 黒い岩の丘
+  [[R(540), rock[1], 20], [R(620), rock[2], 26]].forEach(([y0, col, amp], k) => {
+    const ph = r() * 6;
+    shape(g, (q, i) => { q.beginPath(); q.moveTo(-10, h + 10); for (let x = -10; x <= w + 10; x += 12) q.lineTo(x, y0 + Math.sin(x / w * Math.PI * 2.6 + ph) * R(amp) + i); q.lineTo(w + 10, h + 10); q.closePath(); }, col, night ? '#7a3a28' : '#d8a888', seed + 10 + k, { fiber: 1.2 });
+  });
+  // 溶岩の川
+  shape(g, (q) => { q.beginPath(); q.moveTo(-10, R(660)); q.bezierCurveTo(w * 0.3, R(630), w * 0.6, R(700), w + 10, R(650)); q.lineTo(w + 10, R(700)); q.bezierCurveTo(w * 0.6, R(745), w * 0.3, R(680), -10, R(710)); q.closePath(); }, '#ff6a20', '#ffe08a', seed + 20, { fiber: 0.2 });
+  // 尖った岩
+  [[w * 0.08, R(640), 1], [w * 0.4, R(660), 0.8], [w * 0.92, R(650), 1.2]].forEach(([x, y, sc], i) => shape(g, (q) => { q.beginPath(); q.moveTo(x - R(30) * sc, y); q.lineTo(x - R(8) * sc, y - R(90) * sc); q.lineTo(x + R(10) * sc, y - R(60) * sc); q.lineTo(x + R(34) * sc, y); q.closePath(); }, rock[2], night ? '#8a4a30' : '#c89878', seed + 30 + i, { fiber: 0.4 }));
+  return c;
+}
+// 遊園地：観覧車、メリーゴーランドの屋根、風船、旗。night=夜空と電飾
+function sceneCarnival(w, h, seed, night) {
+  const c = mk(w, h), g = c.getContext('2d'), r = rng(seed), R = v => v * h / 720;
+  shape(g, (q) => { q.beginPath(); q.rect(0, 0, w, h); }, night ? '#1a1440' : '#8fd0f0', 'rgba(0,0,0,0)', seed + 99, { stitchEdge: false, fiber: 2 });
+  shape(g, (q) => { q.beginPath(); q.rect(0, h * 0.45, w, h); }, night ? '#3a2468' : '#c8ecf8', 'rgba(0,0,0,0)', seed + 98, { stitchEdge: false, fiber: 1.5 });
+  if (night) { g.fillStyle = '#fff4c0'; for (let k = 0; k < 30; k++) { g.beginPath(); g.arc(r() * w, r() * h * 0.45, R(1 + r() * 2), 0, 7); g.fill(); } }
+  else { cloudAt(g, w * 0.2, R(110), 1, R, seed + 3, '#ffffff'); cloudAt(g, w * 0.7, R(80), 0.8, R, seed + 5, '#ffffff'); }
+  // 観覧車
+  const fx = w * 0.7, fy = R(330), fr = R(190), cols = night ? ['#ff8ad0', '#7ad0ff', '#ffe060', '#a0ff90'] : ['#e8506a', '#4a90d8', '#f2c443', '#5ab86a'];
+  g.strokeStyle = night ? '#e8d8ff' : '#6b4428'; g.lineWidth = 4;
+  g.beginPath(); g.moveTo(fx - R(80), R(600)); g.lineTo(fx, fy); g.lineTo(fx + R(80), R(600)); g.stroke();
+  g.beginPath(); g.arc(fx, fy, fr, 0, 7); g.stroke(); g.beginPath(); g.arc(fx, fy, fr * 0.55, 0, 7); g.stroke();
+  for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2; g.beginPath(); g.moveTo(fx, fy); g.lineTo(fx + Math.cos(a) * fr, fy + Math.sin(a) * fr); g.stroke();
+    const gx = fx + Math.cos(a) * fr, gy = fy + Math.sin(a) * fr; shape(g, (q) => { q.beginPath(); q.roundRect(gx - R(16), gy, R(32), R(26), R(6)); }, cols[k % 4], '#fff8e0', seed + 10 + k, { fiber: 0.2 }); }
+  shape(g, (q) => { q.beginPath(); q.arc(fx, fy, R(14), 0, 7); }, '#f2c443', '#6b4428', seed + 8, { stitchEdge: false });
+  // メリーゴーランドの屋根
+  const mx = w * 0.22, my = R(470);
+  shape(g, (q) => { q.beginPath(); q.moveTo(mx - R(130), my); q.lineTo(mx, my - R(90)); q.lineTo(mx + R(130), my); q.closePath(); }, night ? '#c84a9a' : '#e8506a', '#fff0d0', seed + 40, { fiber: 0.4 });
+  shape(g, (q) => { q.beginPath(); q.rect(mx - R(130), my, R(260), R(16)); }, '#f2c443', '#6b4428', seed + 41, { fiber: 0.3 });
+  [-100, -34, 34, 100].forEach((dx, i) => shape(g, (q) => { q.beginPath(); q.rect(mx + R(dx) - R(7), my + R(16), R(14), R(110)); }, night ? '#e8d8ff' : '#f7eed9', '#b08a5a', seed + 44 + i, { fiber: 0.2 }));
+  // 旗のガーランド
+  for (let row = 0; row < 2; row++) { const y0 = R(60 + row * 40); for (let x = 0; x < w; x += R(54)) { shape(g, (q) => { q.beginPath(); q.moveTo(x, y0 + Math.sin(x / w * 6) * R(12)); q.lineTo(x + R(40), y0 + Math.sin((x + 40) / w * 6) * R(12)); q.lineTo(x + R(20), y0 + R(36) + Math.sin((x + 20) / w * 6) * R(12)); q.closePath(); }, cols[(x / R(54) + row) % 4 | 0], '#fff8e0', seed + 60 + x, { fiber: 0.15 }); } }
+  // 風船
+  [[w * 0.45, R(230), '#e8506a'], [w * 0.5, R(200), '#f2c443'], [w * 0.4, R(180), '#4a90d8']].forEach(([x, y, col], i) => { g.strokeStyle = '#6b4428'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y + R(40)); g.lineTo(x + R(6), y + R(150)); g.stroke(); shape(g, (q) => { q.beginPath(); q.ellipse(x, y, R(28), R(36), 0, 0, 7); }, col, '#fff8e0', seed + 80 + i, { fiber: 0.2 }); });
+  // 地面（市松）
+  shape(g, (q) => { q.beginPath(); q.rect(-4, R(630), w + 8, h); }, night ? '#4a2a70' : '#f4a8c8', '#fff0d0', seed + 90, { fiber: 1 });
+  for (let x = 0; x < w; x += R(70)) { g.fillStyle = night ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.35)'; g.fillRect(x, R(630), R(35), h); }
   return c;
 }

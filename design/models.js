@@ -9,8 +9,8 @@
 // partState（ゲーム本体の取り決め）：{ t, offset:{x,y}, angle, open, press, shake, fallen, active, collected }
 //   update(dt) を partState なしで呼ぶと、プレビュー用に自分で動く（デモ動作）。
 
-import { getSkin } from './skins.js?v=20261216b';
-import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261216b';   // UI と共通のフェルト＋縫い目（canvas 生成）
+import { getSkin } from './skins.js?v=20261216c';
+import { feltCanvas, feltOverlay, FELT, FELT_NATURE } from '../ui/felt.js?v=20261216c';   // UI と共通のフェルト＋縫い目（canvas 生成）
 
 
 // ---------------- パレット（Blender 版と同じ色） ----------------
@@ -382,6 +382,7 @@ const LANE_KINDS = {   // [上面, 側面]（色は ui/felt.js の FELT と同�
   door: ['rust', 'brown'],         // v5 扉
   ablift: ['teal', 'cream'],       // v6 ABリフト
   magnet: ['teal', 'brown'],       // v6 磁石レール
+  wheel: ['cream', 'rust'],        // v8 観覧車のゴンドラ
 };
 const FELT_EXTRA = { ice: { base: '#cdeaf2', stitch: '#ffffff' }, iceDeep: { base: '#8fc4d8', stitch: '#f2fbff' } };
 let K_felt = {};
@@ -1409,6 +1410,141 @@ const BUILDERS = {
     return { object: g, update(dt, ps) { t += dt; const on = ps && ps.active; glowMat.opacity += (((on ? 0.55 + 0.25 * Math.sin(t * 14) : 0.0) - glowMat.opacity) * Math.min(1, dt * 12)); } };
   },
 
+
+  // ---- v8 火山・遊園地のギミック ----
+  // 間欠泉：床の穴。予告（warn 0→1）で湯気と震え、噴出（erupt）で白い水柱。(x,y)=口の中心（床の上面）
+  geyser(T, p) {
+    const { G } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    const w = p.w || 1.8, h = p.h || 7;
+    let b = builder(T);
+    b.add(G.box, '#4a3a3e', 0, -0.05, 0.05, 0, 0, 0, w + 0.9, 0.34, 0.8);               // 岩の縁
+    b.add(G.box, '#6a5658', -w / 2 - 0.4, 0.1, 0.1, 0, 0, 0.5, 0.5, 0.3, 0.7); b.add(G.box, '#6a5658', w / 2 + 0.4, 0.1, 0.1, 0, 0, -0.5, 0.5, 0.3, 0.7);
+    b.add(G.box, '#ff7a2a', 0, 0.02, 0.3, 0, 0, 0, w * 0.8, 0.08, 0.2);                 // 口のなかの赤い光
+    g.add(b.mesh());
+    const colMat = new T.MeshBasicMaterial({ color: '#fff4e8', transparent: true, opacity: 0, depthWrite: false });
+    const col = new T.Mesh(G.box, colMat); col.visible = false; g.add(col);
+    const puffM = new T.MeshBasicMaterial({ color: '#f4eae0', transparent: true, opacity: 0.8, depthWrite: false });
+    const puffs = []; for (let i = 0; i < 9; i++) { const m = new T.Mesh(G.cyl12, puffM); m.rotation.x = Math.PI / 2; m.visible = false; g.add(m); puffs.push(m); }
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        const warn = ps ? ps.warn || 0 : (t % 6) > 5.2 ? 1 : 0, erupt = ps ? ps.erupt || 0 : (t % 6) > 4 && (t % 6) < 5.5 ? 1 : 0;
+        g.position.x = p.x + (warn > 0 ? Math.sin(t * 60) * 0.03 : 0);
+        col.visible = erupt > 0;
+        if (erupt > 0) { const hh = Math.min(h, 6 + h * 0.3); col.scale.set(w * (0.8 + 0.1 * Math.sin(t * 30)), hh, 0.35); col.position.set(0, hh / 2, 0.15); colMat.opacity = 0.55 + 0.15 * Math.sin(t * 25); }
+        puffs.forEach((m, i) => {
+          const on = erupt > 0 || warn > 0, k = ((t * (erupt ? 1.6 : 0.9) + i / puffs.length) % 1);
+          m.visible = on;
+          if (on) { const r = (erupt ? 0.5 : 0.25) * (0.6 + k); m.position.set(Math.sin(i * 2.1 + t) * w * 0.35, 0.2 + k * (erupt ? h * 0.9 : 1.6), 0.3); m.scale.set(r, 0.2, r); puffM.opacity = 0.75; }
+        });
+      },
+    };
+  },
+
+  // 溶岩の海：x1〜x2 の下の面。表面（ps.level）がゆっくり上下。表面のフェルトの縫い目と泡
+  lava(T, p) {
+    const { G } = K;
+    const g = new T.Group();
+    const x1 = Math.min(p.x1, p.x2), x2 = Math.max(p.x1, p.x2), wd = x2 - x1, cx = (x1 + x2) / 2;
+    const bodyM = new T.MeshBasicMaterial({ color: '#e8541f' }), topM = new T.MeshBasicMaterial({ color: '#ff9a3a' }), hotM = new T.MeshBasicMaterial({ color: '#ffd070' });
+    const body = new T.Mesh(G.box, bodyM); body.scale.set(wd, 12, 1.4); g.add(body);
+    const top = new T.Mesh(G.box, topM); top.scale.set(wd, 0.5, 1.5); g.add(top);
+    const bs = []; const nb = Math.max(4, Math.floor(wd / 2.2));
+    for (let i = 0; i < nb; i++) { const m = new T.Mesh(G.cyl12, hotM); m.rotation.x = Math.PI / 2; g.add(m); bs.push({ m, ph: i * 1.7, x: x1 + (i + 0.5) * wd / nb }); }
+    const sw = []; for (let i = 0; i < nb; i++) { const m = new T.Mesh(G.box, hotM); m.scale.set(1.2, 0.07, 0.05); g.add(m); sw.push({ m, x: x1 + (i + 0.5) * wd / nb }); }
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        const lv = ps && ps.level != null ? ps.level : p.y + (p.amp ?? 1.5) * Math.sin(t * 6.283 / (p.period || 12));
+        body.position.set(cx, lv - 6, 0); top.position.set(cx, lv - 0.2, 0.05);
+        bs.forEach((o, i) => { const k = (t * 0.5 + o.ph) % 2; const r = k < 1 ? 0.28 * k : 0; o.m.visible = r > 0.02; o.m.position.set(o.x + Math.sin(o.ph) * 0.5, lv + 0.02 + 0.2 * k, 0.7); o.m.scale.set(r, 0.1, r); });
+        sw.forEach((o, i) => { o.m.position.set(o.x + Math.sin(t * 0.8 + i) * 0.4, lv - 0.38, 0.76); });
+      },
+    };
+  },
+
+  // 観覧車：回る輪と、いつも水平なゴンドラ（足場）。ゴンドラの位置は ps.gondolas[i]={x,y}（上面の中心）
+  wheel(T, p) {
+    const { G } = K;
+    const g = new T.Group();
+    const r = p.r || 6, n = p.n || 6, w = p.w || 2.4, om = (p.speed ?? 12) * Math.PI / 180;
+    const PALW = ['#ef6f8a', '#ffd35a', '#5fc4d8', '#8fd36a', '#b58cf0', '#ff9a4a'];
+    // 支え（A 字の脚）
+    let b = builder(T);
+    b.beam(p.x - 2.2, p.y - r - 2.2, p.x, p.y, -0.7, 0.18, 0.16, '#8a78b0'); b.beam(p.x + 2.2, p.y - r - 2.2, p.x, p.y, -0.7, 0.18, 0.16, '#8a78b0');
+    b.disc(G.cyl12, '#ffd35a', p.x, p.y, -0.6, 0.5, 0.3);
+    g.add(b.mesh());
+    // 回る輪（リムと 6 本のスポーク。電飾）
+    const rim = new T.Group(); rim.position.set(p.x, p.y, -0.55); g.add(rim);
+    b = builder(T);
+    const seg = 28;
+    for (let i = 0; i < seg; i++) { const a0 = i / seg * Math.PI * 2, a1 = (i + 1) / seg * Math.PI * 2; b.beam(Math.cos(a0) * r, Math.sin(a0) * r, Math.cos(a1) * r, Math.sin(a1) * r, 0, 0.14, 0.14, '#e8e0f0'); if (i % 2) b.disc(G.cyl8, PALW[i % 6], Math.cos(a0) * r, Math.sin(a0) * r, 0.12, 0.13, 0.1); }
+    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; b.beam(0, 0, Math.cos(a) * r, Math.sin(a) * r, -0.05, 0.1, 0.1, '#c8b8e0'); }
+    rim.add(b.mesh());
+    // ゴンドラ（足場＋吊り下げのキャビン）
+    const cabs = [];
+    for (let i = 0; i < n; i++) {
+      const cg = new T.Group();
+      const lane = laneGroup(T, 'wheel', w); lane.position.x = -w / 2; cg.add(lane);
+      const cb = builder(T);
+      cb.add(G.box, PALW[i % 6], 0, -0.62, 0, 0, 0, 0, w * 0.9, 0.55, 0.5);
+      cb.add(G.box, '#fff2e0', 0, -0.95, 0, 0, 0, 0, w * 0.95, 0.1, 0.52);
+      for (const sx of [-1, 1]) cb.add(G.box, '#c8b8e0', sx * w * 0.42, -0.2, 0, 0, 0, 0, 0.06, 0.4, 0.06);
+      cg.add(cb.mesh()); g.add(cg); cabs.push(cg);
+    }
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        const ph = (p.phase || 0) * Math.PI * 2;
+        rim.rotation.z = ps && ps.angle != null ? ps.angle + ph : om * t + ph;
+        for (let i = 0; i < n; i++) {
+          const q = ps && ps.gondolas && ps.gondolas[i] ? ps.gondolas[i] : (() => { const th = ph + i * Math.PI * 2 / n + om * t; return { x: p.x + r * Math.cos(th), y: p.y + r * Math.sin(th) }; })();
+          cabs[i].position.set(q.x, q.y, 0);
+        }
+      },
+    };
+  },
+
+  // 大砲：床に据えた砲身。台車が入ると捕まり（st.loaded）、発射（st.fire）で炎。(x,y)=砲口の床の上面。angle=向き（度）
+  cannon(T, p) {
+    const { G } = K;
+    const g = new T.Group(); g.position.set(p.x, p.y, 0);
+    const ang = (p.angle ?? 60) * Math.PI / 180;
+    let b = builder(T);
+    b.add(G.box, '#6a5a70', 0, 0.05, 0, 0, 0, 0, 2.2, 0.3, 1.0);                          // 台
+    for (const sx of [-1, 1]) b.disc(G.cyl12, '#3a3a48', sx * 0.8, 0.45, 0.52, 0.42, 0.14);  // 車輪
+    g.add(b.mesh());
+    const bar = new T.Group(); bar.position.set(0, 0.95, 0); bar.rotation.z = ang; g.add(bar);
+    const bb2 = builder(T);
+    bb2.add(G.box, '#b0243a', 0.7, 0, 0, 0, 0, 0, 2.4, 1.0, 0.8);
+    bb2.add(G.box, '#ffd35a', 1.85, 0, 0, 0, 0, 0, 0.3, 1.14, 0.9); bb2.add(G.box, '#ffd35a', -0.3, 0, 0, 0, 0, 0, 0.26, 1.1, 0.88);
+    bb2.add(G.box, '#fff2e0', 0.9, 0, 0.42, 0, 0, 0, 0.3, 0.9, 0.02);
+    bar.add(bb2.mesh());
+    const flashM = new T.MeshBasicMaterial({ color: '#ffcf5a', transparent: true, opacity: 0, depthWrite: false });
+    const flash = new T.Mesh(G.cyl12, flashM); flash.rotation.x = Math.PI / 2; flash.position.set(2.2, 0, 0.2); bar.add(flash);
+    const lampM = new T.MeshBasicMaterial({ color: '#7fd7ff' }); const lamp = new T.Mesh(G.cyl12, lampM); lamp.rotation.x = Math.PI / 2; lamp.scale.set(0.12, 0.05, 0.12); lamp.position.set(0.6, 0.62, 0.42); bar.add(lamp);
+    addBadge(g, 'B', 0, 1.9, 0.5, 0.45);
+    let t = 0;
+    return {
+      object: g,
+      update(dt, ps) {
+        t += dt;
+        const fire = ps ? ps.fire || 0 : 0;
+        flashM.opacity = Math.min(1, fire * 1.3); flash.scale.set(0.9 * fire + 0.01, 0.1, 0.9 * fire + 0.01);
+        lampM.color.set(ps && ps.loaded ? '#ffe36a' : '#7fd7ff');
+        g.position.y = p.y + (ps && ps.loaded ? Math.sin(t * 40) * 0.015 : 0);
+        bar.scale.x = 1 - fire * 0.12;
+      },
+    };
+  },
+
   launcher(T, p) {
     const { G, mat } = K;
     const w = p.w || 1.2, g = new T.Group();
@@ -1880,20 +2016,22 @@ export function createBackground(THREE, course) {
   const NAT = FELT_NATURE, D = 16;                    // D = ゲームのカメラ距離
   const rawTheme = course.theme || 'forest';          // 'forest'（森）| 'sea'（海）| 'mountain'（高山）。裏ステージ：'forest_night' | 'sea_storm' | 'mountain_night'
   const [theme, mood0] = rawTheme.split('_');
-  const mood = theme === 'desert' && mood0 === 'storm' ? 'sand' : mood0;   // 砂漠の嵐は砂色の霞（海の嵐とは別）         // mood: 'night'（夜）| 'storm'（嵐）| undefined
+  const mood = theme === 'desert' && mood0 === 'storm' ? 'sand' : theme === 'volcano' && mood0 === 'night' ? 'ember' : mood0;   // 砂漠の嵐は砂色の霞（海の嵐とは別）         // mood: 'night'（夜）| 'storm'（嵐）| undefined
   const MOOD = {
     night: { top: '#0b1634', bot: '#2c3e72', sky: '#1a2a58', sun: '#f2eed0', sunY: 0.1, cloud: '#46557f' },
     storm: { top: '#27323b', bot: '#566872', sky: '#3b4953', sun: '#8d9aa2', sunY: 0.1, cloud: '#5d6a73' },
     dark: { top: '#0e0807', bot: '#2a1a12', sky: '#1a100c', sun: '#ff6a2a', sunY: 0.12, cloud: '#3a2a24' },
+    ember: { top: '#1c0a0e', bot: '#6a1e14', sky: '#2e1012', sun: '#ff5a1a', sunY: 0.1, cloud: '#4a2624' },
     sand: { top: '#6f3d22', bot: '#c07c44', sky: '#94582e', sun: '#ffb468', sunY: 0.06, cloud: '#b07040' },
   }[mood] || null;
   // 色の全体調整（夜は暗い青紫へ、嵐は灰色へ）＋遠いほど霧に溶ける（夜の森は霧）
   const tintOf = !MOOD ? null : (() => {
-    const fogC = new T.Color(mood === 'night' ? '#3a4d80' : mood === 'dark' ? '#2a1a14' : mood === 'sand' ? '#b8803f' : '#6d7d86'), mul = mood === 'night' ? [0.42, 0.5, 0.78] : mood === 'dark' ? [0.5, 0.38, 0.34] : mood === 'sand' ? [0.78, 0.6, 0.44] : [0.62, 0.66, 0.7];
+    const FOG = { night: ['#3a4d80', [0.42, 0.5, 0.78], 0.55], dark: ['#2a1a14', [0.5, 0.38, 0.34], 0.3], sand: ['#b8803f', [0.78, 0.6, 0.44], 0.75], ember: ['#4a1812', [0.62, 0.42, 0.4], 0.4] }[mood] || ['#6d7d86', [0.62, 0.66, 0.7], 0.4];
+    const fogC = new T.Color(FOG[0]), mul = FOG[1];
     return (c, depth) => {
       if (mood === 'storm' || mood === 'sand') { const g = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; c.r += (g - c.r) * 0.6; c.g += (g - c.g) * 0.6; c.b += (g - c.b) * 0.6; }
       c.r *= mul[0]; c.g *= mul[1]; c.b *= mul[2];
-      const fog = Math.min(1, Math.max(0, -depth / 100)) * (mood === 'night' ? 0.55 : mood === 'dark' ? 0.3 : mood === 'sand' ? 0.75 : 0.4);
+      const fog = Math.min(1, Math.max(0, -depth / 100)) * FOG[2];
       return c.lerp(fogC, fog);
     };
   })();
@@ -1904,6 +2042,8 @@ export function createBackground(THREE, course) {
     sky: { top: '#4f9cf0', bot: '#bfe0fb', sky: '#8cc2f4', sun: '#ffe08a', sunY: 0.05, cloud: '#ffffff' },
     workshop: { top: '#3a2a22', bot: '#6b4a30', sky: '#4e3626', sun: '#ffcf7a', sunY: 0.12, cloud: '#8a6a54' },
     desert: { top: '#e08a50', bot: '#ffd9a0', sky: '#f0b27a', sun: '#fff0a8', sunY: 0.03, cloud: '#ffe6c8' },
+    volcano: { top: '#5a2a32', bot: '#f08a4a', sky: '#b4583c', sun: '#ffd080', sunY: 0.06, cloud: '#7a5654' },
+    carnival: { top: '#6aa8ea', bot: '#ffe4f2', sky: '#a4cdf2', sun: '#fff2a8', sunY: 0.12, cloud: '#ffffff' },
   }[theme] || null;
   const root = new T.Group(); root.name = 'Background';
   const bb = courseBounds(course), refY = (bb.minY + bb.maxY) / 2;
@@ -1932,6 +2072,7 @@ export function createBackground(THREE, course) {
       tri(ax, ay, bx, by, cx, cy, c) { c = K2(c); v(ax, ay, c); v(bx, by, c); v(cx, cy, c); },
       fan(pts, c) { c = K2(c); for (let i = 1; i < pts.length - 1; i++) { v(pts[0][0], pts[0][1], c); v(pts[i][0], pts[i][1], c); v(pts[i + 1][0], pts[i + 1][1], c); } },
       circle(cx, cy, r, c, n = 14) { const p = []; for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; p.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); } L.fan([[cx, cy], ...p, p[0]], c); },
+      raw(cx, cy, r, c, n = 8) { c = C(c).clone(); for (let i = 0; i < n; i++) { const a0 = (i / n) * Math.PI * 2, a1 = ((i + 1) / n) * Math.PI * 2; v(cx, cy, c); v(cx + Math.cos(a0) * r, cy + Math.sin(a0) * r, c); v(cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, c); } },
       rect(x, y, w, h, c) { L.fan([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], c); },
       ridge(xs, ys, bottom, c) { c = K2(c); for (let i = 0; i < xs.length - 1; i++) { v(xs[i], bottom, c); v(xs[i + 1], bottom, c); v(xs[i + 1], ys[i + 1], c); v(xs[i], bottom, c); v(xs[i + 1], ys[i + 1], c); v(xs[i], ys[i], c); } },
       // 点線の縫い目（pts を順にたどる）
@@ -2434,6 +2575,125 @@ export function createBackground(THREE, course) {
     }
   }
 
+
+  // ================= 火山（volcano）：黒い岩山と噴煙・赤い溶岩の川・火山灰・遠くの稲妻。volcano_night（ember）は赤黒い空 =================
+  function buildVolcano() {
+    const ember = mood === 'ember';
+    const rock = ember ? '#2a1a1e' : '#4a3a3e', rock2 = ember ? '#3a2428' : '#5e4a4c';
+    const glow = '#ff7a2a', glow2 = '#ffc050';
+    // 遠い火山（噴煙つき、溶岩のすじ）
+    { const L = Layer(-100, { gamma: 0.96 }); const [x0, x1] = xRange(L), base = yAt(L, 0.32), u = L.view / 40;
+      for (let x = x0 + R(0, 20); x < x1; x += R(1.0, 1.7) * L.view) {
+        const w = R(9, 14) * u, h = R(12, 18) * u, tw = w * 0.22;
+        L.fan([[x - w, base - 2], [x - tw, base + h], [x + tw, base + h], [x + w, base - 2]], rock);
+        L.tri(x, base - 2, x + w, base - 2, x + tw, base + h, rock2);
+        L.fan([[x - tw, base + h], [x + tw, base + h], [x + tw * 0.6, base + h * 1.04], [x - tw * 0.6, base + h * 1.04]], glow);
+        L.dash([[x, base + h], [x - w * 0.18, base + h * 0.55], [x - w * 0.12, base + h * 0.25]], false, glow2, 0.7, 0.5);
+        for (let k = 0; k < 4; k++) L.circle(x + k * 1.2 * u + R(-1, 1) * u, base + h * 1.15 + k * 3.2 * u, (2.2 + k * 0.7) * u, ember ? '#4a2a2a' : '#8a6a66', 12);
+      }
+      L.rect(x0, base - L.view * 0.5, x1 - x0, L.view * 0.5, rock);
+      L.build(); }
+    // 遠くの稲妻（細い折れ線）
+    { const L = Layer(-96, { gamma: 0.96, tint: false }); const [x0, x1] = xRange(L), top = yAt(L, 0.95), u = L.view / 40;
+      for (let x = x0 + R(0, 40); x < x1; x += R(2.2, 3.6) * L.view) {
+        const pts = [[x, top]]; let px = x, py = top; for (let k = 0; k < 5; k++) { px += R(-1.6, 1.6) * u; py -= R(2, 3.2) * u; pts.push([px, py]); }
+        L.dash(pts, false, ember ? '#ffe9a0' : '#fff3c0', 2, 0.01);
+      }
+      L.build(); }
+    // 岩山（ぎざぎざ）
+    { const L = Layer(-82, { gamma: 0.9 }); const [x0, x1] = xRange(L), base = yAt(L, 0.24), u = L.view / 40;
+      const xs = [], ys = [];
+      for (let x = x0; x <= x1; x += 1.6 * u) { xs.push(x); ys.push(base + (Math.abs(((x / u) % 14) - 7) * 0.9 + 3 * Math.sin(x / u * 0.37)) * u); }
+      L.ridge(xs, ys, base - L.view * 0.5, rock2);
+      L.dash(xs.map((xx, i) => [xx, ys[i] - 0.4 * u]), false, L.stitchColor(new T.Color(rock2)), 0.6, 0.5);
+      L.build(); }
+    // 溶岩の川（ゆっくり揺れる）
+    { const L = Layer(-64, { gamma: 0.74 }); const [x0, x1] = xRange(L), base = yAt(L, 0.17), u = L.view / 40;
+      anims.push({ L, amp: 2, sp: 0.06, ph: 0 });
+      L.rect(x0, base - L.view * 0.5, x1 - x0, L.view * 0.5 + 0.5 * u, rock);
+      for (let x = x0 + R(0, 10); x < x1; x += R(0.7, 1.3) * L.view) {
+        const w = R(8, 14) * u;
+        ell(L, x, base, w, 1.1 * u, glow, 24); ell(L, x, base + 0.15 * u, w * 0.75, 0.55 * u, glow2, 20);
+        L.dash([[x - w * 0.6, base + 0.1 * u], [x + w * 0.6, base + 0.1 * u]], false, '#fff0b0', 0.6, 0.5);
+      }
+      L.build(); }
+    // 手前の黒い丘（火山灰）と岩
+    for (const [depth, frac, gam, col] of [[-44, 0.1, 0.58, rock2], [-26, 0.04, 0.4, rock], [-12, -0.02, 0.26, rock2]]) {
+      const L = Layer(depth, { gamma: gam }); const [x0, x1] = xRange(L), base = yAt(L, frac), A = 0.05 * L.view, p1 = R(0, 6), f = R(0.5, 0.9) / L.view * 6;
+      const xs = [], ys = [], step = Math.max(0.7, 0.05 * L.view);
+      for (let x = x0; x <= x1; x += step) { xs.push(x); ys.push(base + A * (0.7 * Math.sin(x * f + p1) + 0.3 * Math.sin(x * f * 2.4 + p1 * 2))); }
+      const c = new T.Color(col); L.ridge(xs, ys, base - L.view * 4.2, c);
+      L.dash(xs.map((xx, i) => [xx, ys[i] - 0.06 * L.view]), false, L.stitchColor(c), 0.7, 0.5);
+      for (let x = x0 + R(0, 6); x < x1; x += R(0.3, 0.7) * L.view) { const i = Math.min(xs.length - 1, Math.max(0, Math.round((x - x0) / step))), r = R(0.5, 1.2) * L.s; L.fan([[x - r, ys[i] - 0.1], [x - r * 0.5, ys[i] + r], [x + r * 0.6, ys[i] + r * 0.8], [x + r, ys[i] - 0.1]], c.clone().lerp(new T.Color('#000000'), 0.25)); }
+      L.build();
+    }
+    // 降る火山灰・火の粉（カメラに付く、横にゆれる）
+    { const L = Layer(-8, { gamma: 0, pin: true, tint: false }); const hw = L.halfW * 0.9; sandLayer = L;
+      for (let band = -6; band < 6; band++) for (let k = 0; k < 7; k++) { const x = R(-hw, hw), y = band * 4 + R(0, 4), r = R(0.08, 0.2) * L.s; L.circle(x, y, r, rnd() < (ember ? 0.5 : 0.2) ? '#ff9a3a' : (ember ? '#7a5a56' : '#a08a86'), 5); }
+      L.build(); }
+  }
+
+  // ================= 遊園地（carnival）：観覧車・メリーゴーラウンド・縞のテント・旗・電飾。carnival_night は電飾が光る =================
+  function buildCarnival() {
+    const night = mood === 'night';
+    const PAL = ['#ef6f8a', '#ffd35a', '#5fc4d8', '#8fd36a', '#b58cf0', '#ff9a4a'];
+    const bulb = (L, x, y, r, c) => { if (night) { L.raw(x, y, r * 2.4, new T.Color(c).lerp(new T.Color('#2a3a6a'), 0.6), 10); L.raw(x, y, r, new T.Color(c).lerp(new T.Color('#ffffff'), 0.35), 8); } else L.circle(x, y, r, c, 8); };
+    // 遠い観覧車とテント
+    { const L = Layer(-100, { gamma: 0.96 }); const [x0, x1] = xRange(L), base = yAt(L, 0.3), u = L.view / 40;
+      for (let x = x0 + R(0, 20); x < x1; x += R(1.0, 1.8) * L.view) {
+        if (rnd() < 0.5) {                                    // 観覧車
+          const r = R(9, 12) * u, cy = base + r + 2 * u, c0 = '#e8e0f0';
+          L.fan([[x - r * 0.5, base], [x, cy], [x + r * 0.5, base]], '#b8a8d0');
+          const ring = []; for (let i = 0; i < 28; i++) { const a = i / 28 * Math.PI * 2; ring.push([x + Math.cos(a) * r, cy + Math.sin(a) * r]); }
+          L.dash(ring, true, night ? '#ffd35a' : '#8a78b0', 1.4, 0.6);
+          for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; L.dash([[x, cy], [x + Math.cos(a) * r, cy + Math.sin(a) * r]], false, night ? '#c8b8ff' : '#a898c8', 0.9, 0.4); bulb(L, x + Math.cos(a) * r, cy + Math.sin(a) * r, 0.9 * u, PAL[i % PAL.length]); }
+        } else {                                              // 縞のテント
+          const w = R(7, 11) * u, h = R(6, 9) * u, n = 6;
+          for (let i = 0; i < n; i++) { const xa = x - w + (2 * w) * i / n, xb = x - w + (2 * w) * (i + 1) / n; L.fan([[xa, base], [xb, base], [xb, base + h * 0.55]], i % 2 ? '#fff2e0' : PAL[(i / 2 | 0) % 3]); }
+          for (let i = 0; i < n; i++) { const xa = x - w + (2 * w) * i / n, xb = x - w + (2 * w) * (i + 1) / n; L.tri(xa, base + h * 0.55, xb, base + h * 0.55, x, base + h * 1.35, i % 2 ? '#fff2e0' : PAL[(i / 2 | 0) % 3]); }
+          L.rect(x - 0.15 * u, base + h * 1.3, 0.3 * u, 2.2 * u, '#8a6a50'); L.tri(x, base + h * 1.3 + 2.2 * u, x + 2 * u, base + h * 1.3 + 1.7 * u, x, base + h * 1.3 + 1.2 * u, '#ef4a5a');
+        }
+      }
+      L.rect(x0, base - L.view * 0.5, x1 - x0, L.view * 0.5, '#a8d49a');
+      L.build(); }
+    // メリーゴーラウンドと電飾のアーチ
+    { const L = Layer(-70, { gamma: 0.8 }); const [x0, x1] = xRange(L), base = yAt(L, 0.2), u = L.view / 40;
+      L.rect(x0, base - L.view * 0.5, x1 - x0, L.view * 0.5, '#9cd08e');
+      for (let x = x0 + R(0, 18); x < x1; x += R(1.0, 1.9) * L.view) {
+        const w = R(6, 8) * u;
+        L.rect(x - w, base, w * 2, 0.8 * u, '#ffd35a');
+        for (let i = 0; i < 5; i++) { const px = x - w * 0.8 + i * w * 0.4; L.rect(px - 0.18 * u, base + 0.8 * u, 0.36 * u, 4.2 * u, i % 2 ? '#f6e8f2' : '#ef6f8a'); if (i % 2) L.circle(px + 0.3 * u, base + 3.2 * u, 0.9 * u, PAL[i % 6], 8); }
+        L.rect(x - w * 1.05, base + 5 * u, w * 2.1, 0.6 * u, '#b58cf0');
+        L.tri(x - w * 1.1, base + 5.6 * u, x + w * 1.1, base + 5.6 * u, x, base + 9.5 * u, '#ef6f8a');
+        for (let i = 0; i <= 6; i++) bulb(L, x - w + 2 * w * i / 6, base + 5.3 * u, 0.35 * u, PAL[i % 6]);
+        L.circle(x, base + 9.8 * u, 0.6 * u, '#ffd35a', 8);
+      }
+      L.build(); }
+    // 手前の丘・旗の連なり・街灯・風船
+    for (const [depth, frac, gam, col] of [[-44, 0.1, 0.58, '#8fcc84'], [-26, 0.04, 0.4, '#7fc27a']]) {
+      const L = Layer(depth, { gamma: gam }); const [x0, x1] = xRange(L), base = yAt(L, frac), A = 0.04 * L.view, p1 = R(0, 6), f = R(0.5, 0.9) / L.view * 6;
+      const xs = [], ys = [], step = Math.max(0.7, 0.05 * L.view);
+      for (let x = x0; x <= x1; x += step) { xs.push(x); ys.push(base + A * Math.sin(x * f + p1)); }
+      const c = new T.Color(col); L.ridge(xs, ys, base - L.view * 4.2, c);
+      L.dash(xs.map((xx, i) => [xx, ys[i] - 0.06 * L.view]), false, L.stitchColor(c), 0.7, 0.5);
+      // 旗の連なり（2本の柱のあいだに三角旗）
+      for (let x = x0 + R(0, 10); x < x1; x += R(1.2, 2.2) * L.view) {
+        const i = Math.min(xs.length - 1, Math.max(0, Math.round((x - x0) / step))), y0 = ys[i], hh = 3.2 * L.s, span = 7 * L.s;
+        L.rect(x - 0.08 * L.s, y0, 0.16 * L.s, hh, '#8a6a50'); L.rect(x + span - 0.08 * L.s, y0, 0.16 * L.s, hh, '#8a6a50');
+        for (let k = 0; k < 8; k++) { const fx = x + span * (k + 0.5) / 8, fy = y0 + hh - 0.5 * L.s * Math.sin(Math.PI * (k + 0.5) / 8) * 0.9 - 0.2 * L.s; L.tri(fx - 0.35 * L.s, fy, fx + 0.35 * L.s, fy, fx, fy - 0.8 * L.s, PAL[k % 6]); }
+      }
+      L.build();
+    }
+    { const L = Layer(-14, { gamma: 0.3 }); const [x0, x1] = xRange(L), base = yAt(L, 0.0);
+      L.rect(x0, base - L.view * 0.5, x1 - x0, L.view * 0.5 + 0.3, '#78bc6e');
+      L.dash([[x0, base + 0.05 * L.view], [x1, base + 0.05 * L.view]], false, '#d8f0c8', 0.7, 0.5);
+      for (let x = x0 + R(0, 6); x < x1; x += R(0.5, 1.0) * L.view) {
+        if (rnd() < 0.5) { const hgt = 2.6 * L.s; L.rect(x - 0.06 * L.s, base, 0.12 * L.s, hgt, '#6a5a80'); bulb(L, x, base + hgt + 0.2 * L.s, 0.3 * L.s, '#ffe27a'); }
+        else { const c = pick(PAL), r = 0.6 * L.s, by = base + R(2.2, 3.6) * L.s; L.dash([[x, base], [x + 0.1 * L.s, by - r]], false, '#e8e0d0', 0.6, 0.4); ell(L, x + 0.1 * L.s, by, r * 0.85, r, c, 12); }
+      }
+      L.build(); }
+  }
+
   if (theme === 'forest' || !TH) {
   // ---- 山（山頂に雪のフェルト）----
   const mountain = (depth, frac, hFrac, colorHex, gamma) => {
@@ -2516,6 +2776,10 @@ export function createBackground(THREE, course) {
     buildWorkshop();
   } else if (theme === 'desert') {
     buildDesert();
+  } else if (theme === 'volcano') {
+    buildVolcano();
+  } else if (theme === 'carnival') {
+    buildCarnival();
   } else {
     buildMountain();
   }
@@ -2572,6 +2836,8 @@ export function createLights(THREE, theme) {
   let kc = mood === 'night' ? '#d8e0ff' : mood === 'storm' ? '#dfe8ee' : '#ffe0b0', ki = mood === 'night' ? 1.5 : mood === 'storm' ? 1.6 : 2.0;
   if (base === 'sky' && !mood) { hc = '#cfe6ff'; gc = '#8a7a6a'; hi = 1.75; kc = '#fff0d0'; ki = 2.0; }
   if (base === 'desert') { hc = mood === 'storm' ? '#d8a878' : '#ffe2b8'; gc = '#7a4a2a'; hi = mood === 'storm' ? 1.25 : 1.7; kc = mood === 'storm' ? '#ffb070' : '#ffd8a0'; ki = mood === 'storm' ? 1.5 : 2.0; }
+  if (base === 'volcano') { hc = mood === 'night' ? '#a05a50' : '#ffc090'; gc = '#3a1a14'; hi = mood === 'night' ? 1.0 : 1.5; kc = mood === 'night' ? '#ff8a5a' : '#ffb070'; ki = mood === 'night' ? 1.4 : 1.9; }
+  if (base === 'carnival') { hc = mood === 'night' ? '#b0a8f0' : '#fff0f8'; gc = mood === 'night' ? '#3a3260' : '#7a6a8a'; hi = mood === 'night' ? 1.2 : 1.7; kc = mood === 'night' ? '#ffd0f0' : '#fff2d0'; ki = mood === 'night' ? 1.5 : 2.0; }
   if (base === 'workshop') { hc = mood === 'dark' ? '#7a5a4a' : '#e8c89a'; gc = '#2a1a12'; hi = mood === 'dark' ? 0.95 : 1.35; kc = mood === 'dark' ? '#ff9a5a' : '#ffd29a'; ki = mood === 'dark' ? 1.2 : 1.8; }
   const hemi = new THREE.HemisphereLight(hc, gc, hi);
   const key = new THREE.DirectionalLight(kc, ki); key.position.set(-6, 10, 12);

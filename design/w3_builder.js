@@ -2,7 +2,7 @@
 // 左から右（d=+1）／右から左（d=-1）へカーソルを進めながら、足場・仕掛けを置く。
 // 置くと同時に、その区間を自動操縦で通るための手順（plan）も作る（tools/sim/scripts_w3.mjs が使う）。
 // 各セグメントの寸法は courses.js 冒頭のコメントと、c1〜c10 で自動操縦クリア済みの形に合わせてある。
-import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, shuttle, ice, gust, turntable, buoy, current, bounce, ferry, piston, plate, door, flipbelt, ablift, magnet, arc } from './course_kit.js?v=20261216b';
+import { G, W, lift, spring, seesaw, rotor, belt, fan, crumble, gate, hammer, spikes, cp, goal, sign, bolt, gold, bolts, shuttle, ice, gust, turntable, buoy, current, bounce, ferry, piston, plate, door, flipbelt, ablift, magnet, arc, wheel, cannon } from './course_kit.js?v=20261216c';
 
 const f2 = (v) => +v.toFixed(3);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -568,6 +568,73 @@ export class Builder {
     });
     this.x = f2(xd + 20); this.y = y0; return this;
   }
+  // ---- v8：観覧車・大砲 ----
+  // 観覧車で上へ：ゴンドラ（水平な足場）が円を回る。足元の床（観覧車の最下点と同じ高さ）からゴンドラに乗り、右側を上って、上の床へ降りる。上がる高さは r+0.5
+  wheelRise(o = {}) {
+    // 右向き専用。床の最下点の高さに観覧車の最下点を合わせ、右側（上り側）で乗って運ばれ、上の床へ降りる。上がる高さ r-0.55（ゴンドラの上面は q.y より約0.39 低い）
+    if (this.d < 0) throw new Error('wheelRise は右向き専用');
+    this.needFlat(); this.brake(1.2);
+    const d = 1, y0 = this.y, r = o.r ?? 5, n = o.n ?? 3, speed = o.speed ?? 16, ph = o.phase ?? 0, w = 2.4;
+    const xcc = f2(this.x + 6.4), yc = f2(y0 + r);
+    this.floor(this.x, y0, f2(xcc + 2.4), y0);
+    this.put(wheel(xcc, yc, r, n, speed, ph, w));
+    const yEx = f2(yc - 0.55), xEx = f2(xcc + r + 1.6);
+    this.minY = Math.min(this.minY, y0 - 2);
+    this.put(bolt(f2(xcc + 0.3), f2(y0 + 1.0)));            // 乗る場所で取れる位置
+    this.floor(xEx, yEx, f2(xEx + 14), yEx);
+    this.boltsAlong(xEx + 2, yEx, xEx + 8, yEx, 2);
+    const om = speed * Math.PI / 180, TAU = Math.PI * 2, x0 = this.x, k = this.count('wheel');
+    this.step(function* (e, ob) {
+      const { ctl, b, S } = e, wh = e.find('wheel', k);
+      const th = (i) => (((ph * TAU + i * TAU / n + om * S.t) % TAU) + TAU) % TAU;
+      yield* ob.go(f2(xcc - 6.6), 2.5, 0.3);                                  // 観覧車の左の外で待つ（下りてくるゴンドラの下を通らない）
+      let gi = -1;
+      yield* ob.waitUntil(() => { for (let i = 0; i < n; i++) if (th(i) > 2.1 && th(i) < 2.6) { gi = i; return true; } return false; }, xcc - 6.6);
+      yield* ob.go(f2(xcc + 0.3), 2.5, 0.2, () => (Math.abs(b.x - (xcc + 0.3)) < 0.25 && Math.abs(b.vx) < 0.3) || wh.state.gondolas[gi].x > xcc - 1.8);
+      let I = 0;
+      for (let N = 0; N < 120 * 40; N++) {
+        const q = wh.state.gondolas[gi], vp = om * r * Math.abs(Math.sin(th(gi)));
+        const wait = b.y < y0 + 1.1 && q.x < b.x - 0.9;                      // ゴンドラがまだ下りてくる途中：その場で待つ
+        const lead = th(gi) > 5.75 ? 0.9 : 0;                                // 降りる直前は前よりに立って、傾きを前向きにしておく
+        const vT = wait ? 0 : vp + clamp((q.x + lead - b.x) * 1.0, -0.8, 0.8) + (lead ? 0.6 : 0);
+        I = clamp(I + (vT - b.vx) * (1 / 120) * 0.4, -0.6, 0.6);
+        ctl.tilt = clamp((vT - b.vx) * 0.3 + I, -1, 1);
+        if (!wait && q.y > yEx + 0.4 && (th(gi) > 5.5 || th(gi) < 1)) break;
+        yield;
+      }
+      yield* ob.go(f2(xEx + 6), 3, 0.3, () => b.x - xEx > 3);
+    });
+    this.x = f2(xEx + 14); this.y = yEx; return this;
+  }
+  // 大砲で飛ぶ：床の端の砲口に入って B で発射、放物線で飛んで dy だけ高さが違う床へ。目安 angle 55・power 14 で水平に約 18m 飛んで 6m 落ちる
+  cannonHop(dy = -3, o = {}) {
+    this.guard('B', false, 0, 8);
+    this.needFlat(); this.brake(1.2);
+    const d = this.d, y = this.y, ang = o.angle ?? 55, p = o.power ?? 14, th = ang * Math.PI / 180;
+    const vy0 = p * Math.sin(th), vx0 = p * Math.cos(th), h0 = 0.95 - 0.87 - dy;   // 砲口の高さ - 着地の高さ
+    const t = (vy0 + Math.sqrt(vy0 * vy0 + 19.6 * h0)) / 9.8, dx = vx0 * t;
+    const k = this.count('cannon'), lead = o.lead ?? 5;
+    this.floor(this.x, y, this.X(lead), y);
+    this.put(cannon(this.X(lead), y, d > 0 ? ang : 180 - ang, p));
+    this.put(bolt(this.X(lead + dx / 2), f2(y + 0.95 + (vy0 * vy0) / 19.6 * 0.9)));
+    const xl = lead + dx, yL = f2(y + dy);
+    this.minY = Math.min(this.minY, y + Math.min(0, dy));
+    this.floor(this.X(xl - 3.5), yL, this.X(xl + 6.5), yL);
+    this.boltsAlong(this.X(xl + 1), yL, this.X(xl + 5), yL, 2);
+    const xs = this.X(lead - 0.8), xland = this.X(xl);
+    this.step(function* (e, ob) {
+      const { ctl, b } = e, cn = e.find('cannon', k);
+      yield* ob.go(xs, 1.2, 0.3, () => cn.state.loaded);
+      yield* ob.waitUntil(() => cn.state.loaded, xs);
+      yield* ob.wait(0.5, b.x);
+      ctl.tilt = 0; ctl.b = true; yield* ob.wait(0.15, b.x); ctl.b = false;
+      ctl.tilt = 0;
+      for (let i = 0; i < 120 * 6 && !(b.vy < 0 && b.y < yL + 1.6); i++) { ctl.tilt = 0; yield; }
+      yield* ob.waitUntil(() => b.y < yL + 0.7 && Math.abs(b.vy) < 0.6 && (b.x - xland) * d > -4, b.x);
+      yield* ob.go(f2(xland + d * 4), 2, 0.4);
+    });
+    this.x = this.X(xl + 6.5); this.y = yL; return this;
+  }
   // ---- 終わり ----
   finish() {
     const x2 = this.X(7);
@@ -588,7 +655,7 @@ export class Builder {
 }
 
 // どの区間の手順かをログに出すため、セグメントの名前を step に付ける
-for (const k of ['flat', 'slope', 'crumbles', 'seesaw', 'belt', 'springRise', 'liftUp', 'fanRise', 'shuttleGap', 'turntableRise', 'hammerRun', 'gustGate', 'gateRun', 'rotorSweep', 'iceRun', 'buoyRun', 'currentRun', 'goldNook', 'pistonRun', 'plateDoor', 'flipbeltRun', 'bounceRise', 'ferryGap', 'abliftHop', 'magnetClimb', 'springTurn', 'liftTurn', 'coasterRun', 'finish']) {
+for (const k of ['flat', 'slope', 'crumbles', 'seesaw', 'belt', 'springRise', 'liftUp', 'fanRise', 'shuttleGap', 'turntableRise', 'hammerRun', 'gustGate', 'gateRun', 'rotorSweep', 'iceRun', 'buoyRun', 'currentRun', 'goldNook', 'pistonRun', 'plateDoor', 'flipbeltRun', 'bounceRise', 'ferryGap', 'abliftHop', 'magnetClimb', 'springTurn', 'liftTurn', 'coasterRun', 'wheelRise', 'cannonHop', 'finish']) {
   const orig = Builder.prototype[k];
   Builder.prototype[k] = function (...a) {
     const top = !this._in;

@@ -693,3 +693,11 @@
 .zc-tbtn.combo { opacity: 1; filter: brightness(1.25) saturate(1.2); box-shadow: 0 0 0 5px rgba(255,235,120,.85), 0 0 22px 6px rgba(255,220,90,.7), 0 6px 0 rgba(30,15,6,.55); animation: zc-combo-pulse 1s ease-in-out infinite; }
 @keyframes zc-combo-pulse { 50% { filter: brightness(1.45) saturate(1.3); } }
 .zc-short .zc-combo { padding: 3px 12px 4px; } .zc-short .zc-combo b { font-size: 18px; } .zc-short .zc-combo span { display: none; }
+
+/* v8：ワールド7（火山）・8（遊園地）の裏ステージ */
+.zc-card.ura[data-w="7"] { border-color: #2a0a04; background: #4a1208; box-shadow: inset 0 0 0 3px #ff7a3a, 0 0 0 3px #a02a10, 0 7px 0 rgba(30,6,2,.6), 0 0 22px rgba(255,90,40,.55); }
+.zc-card.ura[data-w="7"] .body { background-color: #5a1a0e; }
+.zc-card.ura[data-w="7"]::after { border-color: #ffc08a; }
+.zc-card.ura[data-w="8"] { border-color: #1a0a3a; background: #3a1a6a; box-shadow: inset 0 0 0 3px #ff8ad0, 0 0 0 3px #7a3ab0, 0 7px 0 rgba(20,8,40,.6), 0 0 22px rgba(255,120,220,.5); }
+.zc-card.ura[data-w="8"] .body { background-color: #4a2480; }
+.zc-card.ura[data-w="8"]::after { border-color: #ffc8ec; }

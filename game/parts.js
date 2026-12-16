@@ -1,5 +1,5 @@
 // 仕掛けの実行時データ（当たり判定・危険物・動き・partState）
-import { stepAngular } from './physics.js?v=20261216b';
+import { stepAngular, cartOrigin } from './physics.js?v=20261216c';
 
 const TAU = Math.PI * 2;
 const seg = (ax, ay, bx, by, owner, extra = {}) => ({ kind: 'seg', ax, ay, bx, by, r: 0, owner, ...extra });
@@ -193,6 +193,92 @@ export function createRuntime(part) {
         u = nu; st.press = moving ? 1 : 0; place();
       };
       rt.reset = () => { u = 0; dir = 1; lock = false; vel.x = vel.y = 0; st.press = 0; place(); };
+      break;
+    }
+    // ---- v8 の新ギミック ----
+    case 'geyser': {
+      // 間欠泉：(x,y)=噴き出し口の中心（床の上面）、w=口の幅、h=噴きあがる高さ、power=上向きの加速度(既定18。重力9.8を引いて正味約8)。
+      // period 秒ごとに、予告 0.8 秒（st.warn 0→1：湯気と震え）→ 噴出 dur 秒（st.erupt 1）。画面外でも位相が狂わない（時刻の関数）
+      const w = part.w || 1.8, h = part.h || 7, power = part.power ?? 18, period = Math.max(3, part.period || 6), dur = part.dur || 1.5, WARN = 0.8;
+      const x0 = part.x - w / 2, x1 = part.x + w / 2, y0 = part.y, y1 = part.y + h;
+      const calc = (time) => {
+        const tc = (((time + (part.phase || 0) * period) % period) + period) % period;
+        const tw = period - WARN - dur;           // 予告の開始
+        st.warn = tc >= tw && tc < tw + WARN ? (tc - tw) / WARN : 0;
+        st.erupt = tc >= tw + WARN && tc < tw + WARN + dur ? 1 : 0;
+        st.on = !!st.erupt; st.t = time;
+      };
+      rt.force = (x, y) => (st.erupt && x >= x0 && x <= x1 && y >= y0 - 0.5 && y <= y1) ? { x: 0, y: power } : null;
+      let was = false;
+      rt.update = (dt, ctx) => {
+        calc(ctx.time);
+        if (st.erupt && !was && ctx.cart && Math.abs(part.x - ctx.cart.x) < 14) ctx.sfx.play('whoosh');
+        was = !!st.erupt;
+      };
+      rt.reset = () => { was = false; calc(0); };
+      calc(0);
+      break;
+    }
+    case 'lava': {
+      // 溶岩の海：x1〜x2 の下側が危険。表面の高さが y を中心に amp だけ period 秒で上下する。触れると破損
+      const x1 = Math.min(part.x1, part.x2), x2 = Math.max(part.x1, part.x2), amp = part.amp ?? 1.5, period = part.period || 12, DEPTH = 10;
+      const h = seg(x1, 0, x2, 0, rt, { r: DEPTH });
+      rt.hazards.push(h);
+      const place = (time) => {
+        const lv = part.y + amp * Math.sin(TAU * (time / period + (part.phase || 0)));
+        h.ay = h.by = lv - DEPTH;
+        st.level = lv; st.offset.y = lv - part.y; st.t = time;
+      };
+      rt.update = (dt, ctx) => place(ctx.time);
+      rt.reset = () => place(0);
+      place(0);
+      break;
+    }
+    case 'wheel': {
+      // 観覧車：中心 (x,y)、半径 r、ゴンドラ n 個（既定6）。ゴンドラは常に水平な足場（幅 w=2.4）で円を回る。
+      // speed=角速度(度/秒、正＝反時計回り、既定12)、phase=0〜1。足場の上面の中心がゴンドラの位置
+      const r = part.r || 6, n = part.n || 6, w = part.w || 2.4, om = (part.speed ?? 12) * Math.PI / 180;
+      const cols = [];
+      const pos = (i, time) => { const th = (part.phase || 0) * TAU + i * TAU / n + om * time; return { th, x: part.x + r * Math.cos(th), y: part.y + r * Math.sin(th) }; };
+      for (let i = 0; i < n; i++) { const c = slab(0, 0, 1, 0, rt, { grip: 0.3 }); c.gi = i; cols.push(c); rt.colliders.push(c); }
+      st.gondolas = [];
+      rt.velAt = (x, y, col) => { const q = pos(col.gi, rt.t0 || 0); return { x: -r * om * Math.sin(q.th), y: r * om * Math.cos(q.th) }; };
+      const place = (time) => {
+        rt.t0 = time;
+        for (let i = 0; i < n; i++) { const q = pos(i, time); const c = cols[i]; c.ax = q.x - w / 2; c.bx = q.x + w / 2; c.ay = c.by = q.y + c.oy; st.gondolas[i] = { x: q.x, y: q.y }; }
+        st.angle = om * time;
+      };
+      rt.update = (dt, ctx) => place(ctx.time);
+      rt.reset = () => place(0);
+      place(0);
+      break;
+    }
+    case 'cannon': {
+      // 大砲：(x,y)=砲口の床の上面。台車が (x,y) の近く（1.3m 以内）に入ると捕まって止まり、B で発射。angle=向き（度、水平から反時計回り、既定60。90超は左向き）、
+      // power=初速(m/s、既定14)。発射後の着地は、地面に着くまで破損判定の外（launcher と同じ扱い）。発射の直後 1.2 秒は再び捕まらない
+      const ang = (part.angle ?? 60) * Math.PI / 180, power = part.power || 14;
+      let loaded = false, cd = 0, wait = 0, prevB = false;
+      rt.update = (dt, ctx) => {
+        const b = ctx.cart; cd -= dt;
+        if (!b || typeof b.x !== 'number') return;
+        const o = cartOrigin(b);
+        if (!loaded && cd <= 0 && Math.hypot(b.x - part.x, b.y - (part.y + 0.95)) < 1.3) { loaded = true; wait = 0.35; prevB = true; ctx.sfx.play('gate'); }
+        const pressed = keyHeld(rt, part, ctx, 'B');
+        if (loaded) {
+          // 台車を砲口に固定（重力は stepCart が加える前に毎ステップ置き直す）
+          b.x = part.x; b.y = part.y + 0.95; b.vx = 0; b.vy = 0; b.w = 0;
+          b.a = ang <= Math.PI / 2 ? ang : ang - Math.PI;
+          wait -= dt;
+          if (pressed && !prevB && wait <= 0) {
+            loaded = false; cd = 1.2;
+            b.vx = Math.cos(ang) * power; b.vy = Math.sin(ang) * power; b.cannonFlight = true; b.cfT = 0;
+            ctx.sfx.play('spring'); st.fire = 1;
+          }
+        }
+        prevB = pressed;
+        st.loaded = loaded ? 1 : 0; st.fire = Math.max(0, (st.fire || 0) - dt * 3); st.angle = ang;
+      };
+      rt.reset = () => { loaded = false; cd = 0; prevB = false; st.loaded = 0; st.fire = 0; };
       break;
     }
     // ---- v6 の新ギミック（A+B 同時押し）----

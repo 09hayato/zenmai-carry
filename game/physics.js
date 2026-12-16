@@ -346,3 +346,10 @@ export function unstick(b, res, tilt, dt) {
   }
   return false;
 }
+
+// 大砲で撃たれた飛行中〜着地の直後は、衝撃で壊れない（launcher と同じ扱い）。地面に0.3秒着いたら通常に戻る。毎ステップ呼ぶ。戻り値 true＝破損判定の外
+export function breakExempt(b, dt) {
+  if (!b.cannonFlight) return false;
+  if (b.grounded) { b.cfT = (b.cfT || 0) + dt; if (b.cfT > 0.3) { b.cannonFlight = false; b.cfT = 0; return false; } } else b.cfT = 0;
+  return true;
+}
